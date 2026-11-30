@@ -1055,6 +1055,7 @@ async function pierreRequestSemCache(endpoint, params = {}) {
 const INTERVALO_SINCRONIZACAO_PIERRE_MS = 90 * 1000;
 let ultimaSincronizacaoPierreEm = 0;
 let sincronizacaoPierreEmAndamento = null;
+let ultimoResultadoSincronizacaoPierre = null;
 
 app.post("/api/pierre/sincronizar", exigirAdmin, async (_req, res) => {
   if (!process.env.PIERRE_API_KEY) {
@@ -1070,8 +1071,9 @@ app.post("/api/pierre/sincronizar", exigirAdmin, async (_req, res) => {
         agora - ultimaSincronizacaoPierreEm < INTERVALO_SINCRONIZACAO_PIERRE_MS) {
       return res.json({
         sucesso: true,
+        ...ultimoResultadoSincronizacaoPierre,
         recente: true,
-        mensagem: "Atualização dos bancos já solicitada recentemente.",
+        mensagem: "Atualização dos bancos já solicitada recentemente; este é o último retorno, não uma nova confirmação.",
       });
     }
     if (!sincronizacaoPierreEmAndamento) {
@@ -1087,22 +1089,42 @@ app.post("/api/pierre/sincronizar", exigirAdmin, async (_req, res) => {
         const texto = await resposta.text();
         let dados = null;
         try { dados = texto ? JSON.parse(texto) : null; } catch {}
-        if (!resposta.ok || dados?.success === false) {
+        if (!resposta.ok || !dados || dados.success !== true) {
           throw new Error("Pierre retornou falha HTTP " + resposta.status + " na atualização.");
         }
         ultimaSincronizacaoPierreEm = Date.now();
         cachePierre.clear();
         const detalhes = dados?.details || {};
         const contar = nome => Number(detalhes[nome]?.count || 0);
-        return {
+        const grupos = ["completed", "inProgress", "needsUserInput", "loginErrors", "failed", "outdated", "partialSuccess"];
+        const conexoes = grupos.flatMap(status => {
+          const grupo = detalhes[status];
+          const itens = Array.isArray(grupo?.items) ? grupo.items :
+            Array.isArray(grupo?.connections) ? grupo.connections : [];
+          return itens.map(item => {
+            const nome = item?.connectorName || item?.institutionName || item?.bankName || item?.connector?.name;
+            return { status, banco: typeof nome === "string" ? nome.slice(0, 100) : null };
+          }).filter(item => item.banco);
+        });
+        const resultado = {
           sucesso: true,
           mensagem: "Solicitação de atualização enviada ao Pierre.",
+          recebidoEm: new Date().toISOString(),
+          conexoes,
           totalContas: Number(detalhes.totalItems || 0),
           atualizadas: contar("completed"),
           emAndamento: contar("inProgress"),
           precisamAcao: contar("needsUserInput") + contar("loginErrors"),
           falhas: contar("failed") + contar("outdated") + contar("partialSuccess"),
         };
+        ultimoResultadoSincronizacaoPierre = resultado;
+        console.info("[PIERRE_SYNC]", JSON.stringify({
+          atualizadas: resultado.atualizadas, emAndamento: resultado.emAndamento,
+          precisamAcao: resultado.precisamAcao, falhas: resultado.falhas,
+          conexoes: resultado.conexoes,
+          grupos: grupos.map(status => ({ status, count: contar(status), campos: Object.keys(detalhes[status] || {}) }))
+        }));
+        return resultado;
       })().finally(() => {
         sincronizacaoPierreEmAndamento = null;
       });
