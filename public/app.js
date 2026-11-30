@@ -8931,6 +8931,15 @@ function configurarBotaoAtualizar() {
         console.warn("Atualização Pierre não concluída:", erro);
       }
 
+      // A origem pode concluir a atualização depois da resposta ao POST.
+      // Uma espera única antes da leitura reduz a chance de importar dados antigos.
+      // Não dispara outro manual-update e não repete a gravação das caixinhas.
+      if (resultadoPierre?.emAndamento > 0) {
+        botaoAtualizar.textContent = "↻ Bancos processando...";
+        await new Promise(resolve => setTimeout(resolve, 20000));
+        botaoAtualizar.textContent = "↻ Consultando dados...";
+      }
+
       let resultadoCaixinhas = null;
       let erroCaixinhas = null;
       try {
@@ -8942,9 +8951,8 @@ function configurarBotaoAtualizar() {
       await carregarDados();
 
       const detalhes = [];
-      if (resultadoPierre?.recente) {
-        detalhes.push("Pierre: bancos atualizados recentemente.");
-      } else if (resultadoPierre?.sucesso) {
+      if (resultadoPierre?.sucesso) {
+        if (resultadoPierre.recente) detalhes.push("Pierre: usando o retorno da última solicitação, sem repetir o pedido aos bancos.");
         detalhes.push("Pierre: " + (resultadoPierre.atualizadas || 0) +
           " conexão(ões) atualizada(s), " + (resultadoPierre.emAndamento || 0) +
           " em processamento.");
@@ -8955,6 +8963,13 @@ function configurarBotaoAtualizar() {
         if (resultadoPierre.falhas) {
           detalhes.push(resultadoPierre.falhas +
             " conexão(ões) apresentaram falha ou atualização parcial.");
+        }
+        const nomesStatus = {completed:"Atualizada",inProgress:"Em processamento",needsUserInput:"Exige ação",loginErrors:"Falha de autenticação",failed:"Falha",outdated:"Desatualizada",partialSuccess:"Atualização parcial"};
+        for (const item of (resultadoPierre.conexoes || [])) {
+          detalhes.push(item.banco + ": " + (nomesStatus[item.status] || item.status));
+        }
+        if (resultadoPierre.emAndamento || resultadoPierre.falhas || resultadoPierre.precisamAcao) {
+          detalhes.push("Os números acima são do retorno da solicitação, não uma confirmação de conclusão. Consulte Conexões no Pierre para verificar pendências.");
         }
       } else {
         detalhes.push("Pierre: " + (erroPierre || "não foi possível confirmar a atualização."));
