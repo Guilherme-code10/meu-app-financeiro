@@ -1969,6 +1969,38 @@ async function consultarFaturas(req, res) {
       }
     }
 
+    // Ajustes manuais por cartão e competência. O valor original do Pierre
+    // permanece na resposta para comparação e auditoria.
+    const { data: ajustesFaturasManuais, error: erroAjustesFaturasManuais } =
+      await supabaseAdmin
+        .from("fatura_ajustes")
+        .select("cartao_id, mes_fatura, valor")
+        .eq("user_id", req.usuario.id);
+
+    if (erroAjustesFaturasManuais) {
+      console.warn("Falha ao consultar ajustes manuais de fatura:", erroAjustesFaturasManuais.message);
+    } else {
+      const ajustesPorChave = new Map(
+        (ajustesFaturasManuais || []).map((ajuste) => [
+          String(ajuste.cartao_id) + ":" + String(ajuste.mes_fatura),
+          ajuste,
+        ]),
+      );
+
+      for (const fatura of faturas) {
+        const mesFatura = String(fatura.dueDate || "").substring(0, 7);
+        const chave = String(fatura.accountId || "") + ":" + mesFatura;
+        const ajuste = ajustesPorChave.get(chave);
+        if (!ajuste) continue;
+
+        fatura.valorOriginalPierre = fatura.totalAmount ?? fatura.valor ?? null;
+        fatura.totalAmount = String(Number(ajuste.valor) || 0);
+        fatura.totalAmountCurrencyCode = fatura.totalAmountCurrencyCode || "BRL";
+        fatura.ajusteManual = true;
+        fatura.valorAjusteManual = Number(ajuste.valor) || 0;
+      }
+    }
+
     // ==========================================
     // ORDENAR FATURAS E SINALIZAR FALTA DE RESUMO ATUAL
     // ==========================================
@@ -2009,6 +2041,92 @@ async function consultarFaturas(req, res) {
   }
 }
 app.get("/api/bills", exigirAdmin, consultarFaturas);
+
+app.put("/api/bills/manual-adjustment", exigirAdmin, async (req, res) => {
+  try {
+    const accountId = String(req.body?.accountId || "").trim();
+    const periodKey = String(req.body?.periodKey || "").trim();
+    const value = Number(req.body?.value);
+    const partes = periodKey.match(/^(\d{4})-(\d{2})$/);
+
+    if (!accountId || accountId.length > 200 || !partes ||
+        Number(partes[2]) < 1 || Number(partes[2]) > 12 ||
+        !Number.isFinite(value) || value < 0 || value > 100000000) {
+      return res.status(400).json({
+        sucesso: false,
+        erro: "Cartão, competência ou valor inválido.",
+      });
+    }
+
+    const { data: existentes, error: erroBusca } = await supabaseAdmin
+      .from("fatura_ajustes")
+      .select("id")
+      .eq("user_id", req.usuario.id)
+      .eq("cartao_id", accountId)
+      .eq("mes_fatura", periodKey)
+      .order("updated_at", { ascending: false })
+      .limit(1);
+
+    if (erroBusca) throw erroBusca;
+
+    const existente = existentes?.[0];
+    const consulta = existente
+      ? supabaseAdmin
+          .from("fatura_ajustes")
+          .update({ valor, updated_at: new Date().toISOString() })
+          .eq("id", existente.id)
+      : supabaseAdmin
+          .from("fatura_ajustes")
+          .insert({
+            user_id: req.usuario.id,
+            cartao_id: accountId,
+            mes_fatura: periodKey,
+            valor,
+          });
+
+    const { error: erroGravacao } = await consulta;
+    if (erroGravacao) throw erroGravacao;
+
+    res.json({ sucesso: true, accountId, periodKey, value });
+  } catch (erro) {
+    console.error("Erro ao salvar ajuste manual da fatura:", erro.message);
+    res.status(500).json({
+      sucesso: false,
+      erro: "Não foi possível salvar o valor manual da fatura.",
+    });
+  }
+});
+
+app.delete("/api/bills/manual-adjustment", exigirAdmin, async (req, res) => {
+  try {
+    const accountId = String(req.body?.accountId || "").trim();
+    const periodKey = String(req.body?.periodKey || "").trim();
+
+    if (!accountId || accountId.length > 200 || !/^\d{4}-\d{2}$/.test(periodKey)) {
+      return res.status(400).json({
+        sucesso: false,
+        erro: "Cartão ou competência inválida.",
+      });
+    }
+
+    const { data, error } = await supabaseAdmin
+      .from("fatura_ajustes")
+      .delete()
+      .eq("user_id", req.usuario.id)
+      .eq("cartao_id", accountId)
+      .eq("mes_fatura", periodKey)
+      .select("id");
+
+    if (error) throw error;
+    res.json({ sucesso: true, removidos: data?.length || 0 });
+  } catch (erro) {
+    console.error("Erro ao remover ajuste manual da fatura:", erro.message);
+    res.status(500).json({
+      sucesso: false,
+      erro: "Não foi possível remover o ajuste manual da fatura.",
+    });
+  }
+});
 
 // ==========================================
 // TRANSAÇÕES

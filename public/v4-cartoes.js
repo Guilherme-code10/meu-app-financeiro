@@ -46,6 +46,64 @@
         if (aviso) aviso.textContent = erro.message || "Não foi possível salvar.";
       }
     });
+
+    painel.addEventListener("click", async (e) => {
+      const editar = e.target.closest("button[data-ajustar-fatura]");
+      const remover = e.target.closest("button[data-remover-ajuste-fatura]");
+      const botao = editar || remover;
+      if (!botao) return;
+
+      const accountId = botao.dataset.cartao;
+      const periodKey = botao.dataset.mes;
+      if (!accountId || !periodKey) {
+        window.alert("Não encontrei o cartão ou o mês desta fatura.");
+        return;
+      }
+
+      try {
+        botao.disabled = true;
+        if (editar) {
+          const atual = String(botao.dataset.valor || "");
+          const prefill = atual ? Number(atual).toFixed(2).replace(".", ",") : "";
+          const digitado = window.prompt(
+            "Informe o valor da fatura que aparece no app do banco:",
+            prefill,
+          );
+          if (digitado === null) return;
+
+          let normalizado = String(digitado).trim().replace(/[R$\s]/g, "");
+          if (normalizado.includes(",")) {
+            normalizado = normalizado.replace(/\./g, "").replace(",", ".");
+          }
+          const value = Number(normalizado);
+          if (!Number.isFinite(value) || value < 0 || value > 100000000) {
+            window.alert("Digite um valor válido, por exemplo 1.732,00.");
+            return;
+          }
+
+          await buscarDados("/api/bills/manual-adjustment", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ accountId, periodKey, value }),
+          });
+        } else {
+          if (!window.confirm("Remover o valor manual e voltar ao valor do Pierre?")) return;
+          await buscarDados("/api/bills/manual-adjustment", {
+            method: "DELETE",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ accountId, periodKey }),
+          });
+        }
+
+        painel.dataset.aberto = "1";
+        if (typeof carregarDados === "function") await carregarDados(true);
+      } catch (erro) {
+        window.alert(erro.message || "Não foi possível atualizar a fatura.");
+      } finally {
+        botao.disabled = false;
+      }
+    });
+
     return painel;
   }
 
@@ -69,6 +127,11 @@
         const config = agrupamentoCartoes[String(c.id)] || { modo: "SEPARADO" };
         const atual = config.modo === "SOMAR" ? `SOMAR|${config.somarEm}` : config.modo || "SEPARADO";
         const outros = cartoes.filter((o) => o.id !== c.id && (agrupamentoCartoes[String(o.id)]?.modo || "SEPARADO") === "SEPARADO");
+        const faturasDoCartao = (state.faturas || []).filter((f) => String(f.accountId) === String(c.id));
+        const faturaAtual = obterFaturaDestaqueDoCartao(faturasDoCartao);
+        const periodoFatura = String(faturaAtual?.dueDate || "").substring(0, 7);
+        const ajusteManualAtivo = faturaAtual?.ajusteManual === true;
+        const valorAtual = valorFaturaDoCartao(c);
         const opcoes = [
           `<option value="SEPARADO" ${atual === "SEPARADO" ? "selected" : ""}>Mostrar separado</option>`,
           ...outros.map(
@@ -81,7 +144,11 @@
             <strong>${esc(c.nome)}</strong>
             <small>${esc(c.banco)}${c.ultimos4 ? ` · final ${esc(c.ultimos4)}` : ""}${c.bandeira ? ` · ${esc(c.bandeira)}` : ""}</small>
           </div>
-          <span class="v4c-valor" title="Fatura do ciclo informada pelo banco ou resumo Pierre, quando disponível">${valorFaturaDoCartao(c) == null ? "Aguardando fatura" : esc(brl(valorFaturaDoCartao(c)))}</span>
+          <span class="v4c-valor" title="Fatura do ciclo informada pelo banco ou valor manual confirmado no banco">${valorAtual == null ? "Aguardando fatura" : esc(brl(valorAtual))}</span>
+          <div class="v4c-ajustes">
+            <button type="button" data-ajustar-fatura data-cartao="${esc(c.id)}" data-mes="${esc(periodoFatura)}" data-valor="${esc(valorAtual ?? "")}" ${periodoFatura ? "" : "disabled"}>${ajusteManualAtivo ? "Editar valor manual" : "Informar valor do banco"}</button>
+            ${ajusteManualAtivo ? `<button type="button" data-remover-ajuste-fatura data-cartao="${esc(c.id)}" data-mes="${esc(periodoFatura)}">Voltar ao Pierre</button><small>Manual · Pierre: ${esc(brl(faturaAtual.valorOriginalPierre))}</small>` : ""}
+          </div>
           <select data-cartao="${esc(c.id)}" aria-label="Como mostrar ${esc(c.nome)}">${opcoes}</select>
         </li>`;
       })
@@ -91,7 +158,7 @@
       <summary>
         <span>Seus cartões <small>${cartoes.length} contas de cartão${varios ? " · algum banco tem mais de um" : ""}</small></span>
       </summary>
-      <p class="v4c-dica">O valor ao lado só aparece quando há dados de fatura atual do Pierre ou do banco. Sem esses dados, aparece "Aguardando fatura", não o saldo total nem uma projeção. O mesmo banco pode ter cartões titular, adicional e virtual; use "Somar" ou "Esconder" para configurar a exibição.</p>
+      <p class="v4c-dica">Você pode informar o valor que aparece no app do banco para a fatura atual. O ajuste fica ligado apenas a este cartão e competência; o valor original do Pierre continua visível para comparação. Use "Voltar ao Pierre" para remover o ajuste.</p>
       <p class="v4c-erro" role="alert"></p>
       <ul class="v4c-lista">${linhas}</ul>
     `;
