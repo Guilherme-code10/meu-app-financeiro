@@ -168,6 +168,7 @@ function v3InjetarSecoes() {
           <div class="v3-portfolio-group-label">Conferência por instituição</div>
           <div class="meta">Carregando saldos informados…</div>
         </div>
+        <div id="v3ExternalNubank" class="v3-inter-portfolio-card" hidden></div>
         <div id="v3InterPortfolioCard" class="v3-inter-portfolio-card" hidden>
           <div class="v3-portfolio-group-label">Renda fixa · Banco Inter</div>
           <div class="v3-inter-portfolio-header">
@@ -1165,6 +1166,15 @@ function v3RenderizarConferencias() {
 
 function v3RenderizarInvestimentos() {
   v3RenderizarConferencias();
+  const outrosNubank = document.querySelector("#v3ExternalNubank");
+  if (outrosNubank) {
+    const itens = (v3State.investimentos.externos || []).filter(p => p.instituicao === "Nubank");
+    outrosNubank.hidden = !itens.length;
+    outrosNubank.innerHTML = '<div class="v3-portfolio-group-label">Renda fixa · Nubank</div>' + itens.map(p => `
+      <div class="v3-inter-portfolio-header"><strong>${v3Escapar(p.produto)}</strong><strong>${v3Dinheiro(p.saldo_observado)}</strong></div>
+      <small>Saldo informado em ${v3Escapar(v3DataCurta(p.data_referencia))} · não é cotação em tempo real</small>
+    `).join("");
+  }
   const posicoes = v3State.investimentos.posicoes || [];
   let custo = 0;
   let mercado = 0;
@@ -1189,6 +1199,7 @@ function v3RenderizarInvestimentos() {
                 <div style="text-align:right"><strong>${atual ? v3Dinheiro(valorAtual) : "Cotação indisponível"}</strong><div class="meta ${retorno == null ? "" : v3ClasseVariacao(retorno)}">${retorno == null ? "" : `${retorno >= 0 ? "+" : ""}${v3Dinheiro(retorno)}`}</div></div>
               </div>
               <div class="meta" style="margin-top:8px">${v3Numero(qtd, 4)} cota(s) · PM ${v3Dinheiro(pm)} · <strong class="v3-holding-paid">Total investido ${v3Dinheiro(valorCusto)}</strong>${atual ? ` · Cotação ${v3Dinheiro(atual)}` : ""}</div>
+              ${posicao.fonte === "MANUAL" && posicao.valor_bruto_sincronizado != null && posicao.sincronizado_em ? `<div class="meta">Último valor informado: ${v3Dinheiro(posicao.valor_bruto_sincronizado)} · ${v3Escapar(v3DataCurta(String(posicao.sincronizado_em).slice(0,10)))}</div>` : ""}
             </div>`;
         }).join("")
       : '<div class="v3-note">Nenhuma posição cadastrada.</div>';
@@ -1240,7 +1251,7 @@ function v3RenderizarInvestimentos() {
   }
   if (detailEl) {
     const partes = [`Bolsa: ${v3Dinheiro(mercado)}`, externoCarregado
-      ? `Inter: ${v3Dinheiro(saldoExternos)}`
+      ? `Renda fixa registrada: ${v3Dinheiro(saldoExternos)}`
       : "Inter: aguardando consulta"];
     if (faltantes.length) partes.push(`Parcial · ${faltantes.length} cotação(ões) pendente(s)`);
     if (!externoCarregado && v3State.investimentos.externosErro) partes.push("Falha ao consultar Inter");
@@ -1814,7 +1825,7 @@ async function v3AtualizarDashboard() {
     : "Conferindo investimentos…";
   const detalheInvest = document.querySelector("#v3DashboardInvestmentsDetail");
   if (detalheInvest) {
-    detalheInvest.textContent = `Bolsa ${v3Dinheiro(investimentos)} · Inter ${Array.isArray(externosCarteira) ? v3Dinheiro(saldoCarteiraExterna) : "aguardando"}` +
+    detalheInvest.textContent = `Bolsa ${v3Dinheiro(investimentos)} · Renda fixa ${Array.isArray(externosCarteira) ? v3Dinheiro(saldoCarteiraExterna) : "aguardando"}` +
       (cotacoesCompletas ? "" : " · há cotações pendentes");
   }
   if (usdEl) usdEl.textContent = usd && !cambioDisponivel ? `${v3Dinheiro(usd)} USD · câmbio pendente` : v3Dinheiro(dolares || 0);
