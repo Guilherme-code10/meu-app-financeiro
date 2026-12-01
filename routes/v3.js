@@ -618,7 +618,16 @@ function criarRouterV3({ supabaseAdmin }) {
       .select("instituicao,produto,saldo_observado,data_referencia,fonte")
       .eq("user_id",req.usuario.id).order("instituicao");
     if(error) return responderErroBanco(res,error);
-    return res.json({sucesso:true,investimentos:data||[]});
+    // Conferências de saldo são fotografias da instituição, não novos ativos.
+    // Mantê-las fora de investimentos evita duplicar as posições existentes.
+    const conferencias = await supabaseAdmin.from("investimentos_conferencias")
+      .select("instituicao,patrimonio,data_patrimonio,saldo_reinvestir,data_saldo_reinvestir,resultado_12_meses,fonte")
+      .eq("user_id",req.usuario.id).order("instituicao");
+    return res.json({
+      sucesso:true,investimentos:data||[],
+      conferencias:conferencias.error ? null : (conferencias.data||[]),
+      conferenciasIndisponiveis: Boolean(conferencias.error),
+    });
   });
 
   router.post("/investimentos/externos/inter-poupanca", async (req, res) => {
@@ -976,7 +985,7 @@ function criarRouterV3({ supabaseAdmin }) {
         saldoLedgerUsd: ledger.saldoUsd,
         saldoSincronizadoUsd: temSaldoSincronizado ? saldoSincronizado : null,
         saldoUsd: saldoEfetivo,
-        modoSaldo: temSaldoSincronizado ? "SINCRONIZADO" : "MANUAL",
+        modoSaldo: temSaldoSincronizado ? (String(conta.fonte || "").toUpperCase() === "MANUAL" ? "OBSERVADO" : "SINCRONIZADO") : "MANUAL",
         custoHistoricoCompleto,
         transacoes: transacoes.slice().reverse(),
       };
