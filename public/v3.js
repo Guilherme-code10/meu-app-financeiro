@@ -4,7 +4,7 @@
    ========================================================= */
 
 const v3State = {
-  investimentos: { posicoes: [], operacoes: [], dividendos: [], cotacoes: new Map(), externos: null, externosErro: null },
+  investimentos: { posicoes: [], operacoes: [], dividendos: [], cotacoes: new Map(), externos: null, externosErro: null, conferencias: null },
   moedas: { contas: [], ptax: null },
   mercado: { ticker: "MXRF11", periodo: "1M", dados: null },
   integracoes: null,
@@ -164,6 +164,10 @@ function v3InjetarSecoes() {
         <p>Seus investimentos por instituição. Clique nos ativos da bolsa para abrir o gráfico.</p>
         <div class="v3-portfolio-group-label">Bolsa · Nubank</div>
         <div id="v3Holdings" class="v3-holdings"><div class="v3-skeleton"></div></div>
+        <div id="v3InstitutionSnapshots" class="v3-inter-portfolio-card" style="margin-top:12px">
+          <div class="v3-portfolio-group-label">Conferência por instituição</div>
+          <div class="meta">Carregando saldos informados…</div>
+        </div>
         <div id="v3InterPortfolioCard" class="v3-inter-portfolio-card" hidden>
           <div class="v3-portfolio-group-label">Renda fixa · Banco Inter</div>
           <div class="v3-inter-portfolio-header">
@@ -1133,7 +1137,34 @@ function v3RenderizarTabelaInvestimentos() {
   }
 }
 
+function v3RenderizarConferencias() {
+  const el = document.querySelector("#v3InstitutionSnapshots");
+  if (!el) return;
+  const registros = v3State.investimentos.conferencias;
+  const titulo = '<div class="v3-portfolio-group-label">Conferência por instituição</div>';
+  if (!Array.isArray(registros)) {
+    el.innerHTML = titulo + '<div class="meta">Saldos conferidos indisponíveis.</div>';
+    return;
+  }
+  if (!registros.length) {
+    el.innerHTML = titulo + '<div class="meta">Nenhuma conferência registrada.</div>';
+    return;
+  }
+  el.innerHTML = titulo + registros.map(item => `
+    <div class="v3-inter-portfolio-header" style="margin-top:10px">
+      <div>
+        <strong>${v3Escapar(item.instituicao)}</strong>
+        <div class="meta">Patrimônio informado em ${v3Escapar(v3DataCurta(item.data_patrimonio))}</div>
+      </div>
+      <strong>${v3Dinheiro(item.patrimonio)}</strong>
+    </div>
+    <div class="meta">${item.saldo_reinvestir == null ? "Saldo para reinvestir não informado" : "Disponível para reinvestir: " + v3Dinheiro(item.saldo_reinvestir) + " · " + v3Escapar(v3DataCurta(item.data_saldo_reinvestir))}</div>
+    ${item.resultado_12_meses == null ? "" : '<div class="meta">Resultado informado em 12 meses: ' + v3Dinheiro(item.resultado_12_meses) + ' (não equivale a dividendos)</div>'}
+  `).join("") + '<small>Valores de referência por instituição. Não são somados novamente às posições nem ao patrimônio geral.</small>';
+}
+
 function v3RenderizarInvestimentos() {
+  v3RenderizarConferencias();
   const posicoes = v3State.investimentos.posicoes || [];
   let custo = 0;
   let mercado = 0;
@@ -1651,7 +1682,8 @@ function v3RenderizarMoedas() {
           const custoConta = Number(conta.custoBaseBrl || 0);
           const custoConhecido = conta.custoHistoricoCompleto !== false;
           const variacaoConta = cotacao && custoConhecido ? valor - custoConta : null;
-          const sincronizada = String(conta.modoSaldo || "") === "SINCRONIZADO";
+          const observado = String(conta.modoSaldo || "") === "OBSERVADO" || (String(conta.fonte || "").toUpperCase() === "MANUAL" && conta.saldo_sincronizado != null);
+          const sincronizada = !observado && String(conta.modoSaldo || "") === "SINCRONIZADO";
           const sincronizadoEm = conta.sincronizado_em
             ? new Date(conta.sincronizado_em).toLocaleString("pt-BR")
             : null;
@@ -1664,7 +1696,7 @@ function v3RenderizarMoedas() {
                   <div class="meta">
                     ${v3Escapar(conta.instituicao)} · USD
                     <span class="v3-source-pill ${sincronizada ? "synced" : "manual"}">
-                      ${sincronizada ? "Sincronizado" : "Manual"}
+                      ${sincronizada ? "Sincronizado" : observado ? "Saldo informado" : "Manual"}
                     </span>
                   </div>
                 </div>
@@ -1676,7 +1708,7 @@ function v3RenderizarMoedas() {
               <div class="meta" style="margin-top:8px">
                 ${custoConhecido
                   ? `Custo médio: R$ ${v3Numero(conta.custoMedio || 0, 4)} · Custo histórico: ${v3Dinheiro(custoConta)} · <span class="${variacaoConta == null ? "" : v3ClasseVariacao(variacaoConta)}">Variação: ${variacaoConta == null ? "—" : v3Dinheiro(variacaoConta)}</span>`
-                  : "Saldo sincronizado pela instituição · custo histórico parcial, portanto a variação não é estimada."}
+                  : `${observado ? "Saldo informado manualmente" : "Saldo sincronizado pela instituição"} · custo histórico parcial, portanto a variação não é estimada.`}
                 ${sincronizadoEm ? ` · Atualizado ${v3Escapar(sincronizadoEm)}` : ""}
               </div>
             </div>`;
@@ -2372,6 +2404,7 @@ async function v3CarregarInterPoupanca() {
     const dados=await v3Api("/api/v3/investimentos/externos");
     v3State.investimentos.externos=Array.isArray(dados.investimentos) ? dados.investimentos : [];
     v3State.investimentos.externosErro=null;
+    v3State.investimentos.conferencias=Array.isArray(dados.conferencias) ? dados.conferencias : null;
     v3RenderizarInvestimentos();
     const inter=v3State.investimentos.externos.find(x=>x.instituicao==="Banco Inter" && x.produto==="Poupança");
     if(!inter) {
@@ -2389,6 +2422,7 @@ async function v3CarregarInterPoupanca() {
   } catch(err) {
     v3State.investimentos.externos=null;
     v3State.investimentos.externosErro=err.message;
+    v3State.investimentos.conferencias=null;
     v3RenderizarInvestimentos();
     valor.textContent="Indisponível";
     if(cartao)cartao.hidden=true;
