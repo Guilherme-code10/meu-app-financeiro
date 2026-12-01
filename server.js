@@ -1680,6 +1680,7 @@ async function consultarFaturas(req, res) {
     // ==========================================
 
     const resumoPorConta = new Map();
+    const mesFaturaAtualPorConta = new Map();
     function incorporarResumos(dados, idEsperado = null, cartao = null) {
       // A consulta geral pode retornar lista; a individual retorna objeto.
       // Percorrer somente estruturas de resposta e aceitar valores explícitos.
@@ -1803,6 +1804,19 @@ async function consultarFaturas(req, res) {
         ids.add(id);
         return true;
       }).slice(0, 20);
+
+      for (const c of cartoes) {
+        const id = String(c.id || c.accountId || "");
+        const vencimento =
+          c.creditData?.balanceDueDate ||
+          c.balanceDueDate ||
+          c.creditData?.dueDate ||
+          "";
+        const mesVencimento = String(vencimento).substring(0, 7);
+        if (id && /^\d{4}-\d{2}$/.test(mesVencimento)) {
+          mesFaturaAtualPorConta.set(id, mesVencimento);
+        }
+      }
 
       const diaDoCartao = (c) => {
         const id = String(c.id || c.accountId);
@@ -1987,10 +2001,44 @@ async function consultarFaturas(req, res) {
         ]),
       );
 
+      for (const resumo of resumos) {
+        const id = String(resumo.account_id || resumo.accountId || "");
+        const datasFatura = faturas
+          .filter((f) => String(f.accountId || "") === id)
+          .map((f) => String(f.dueDate || "").substring(0, 10))
+          .filter((data) => /^\d{4}-\d{2}-\d{2}$/.test(data))
+          .sort();
+        const hoje = new Date().toISOString().substring(0, 10);
+        const proximaFatura = datasFatura.find((data) => data >= hoje);
+        const ultimaFatura = datasFatura[datasFatura.length - 1] || "";
+        let mesSeguinte = "";
+        if (ultimaFatura) {
+          const [ano, mes] = ultimaFatura.split("-").map(Number);
+          const anoSeguinte = mes === 12 ? ano + 1 : ano;
+          const mesSeguinteNumero = mes === 12 ? 1 : mes + 1;
+          mesSeguinte = String(anoSeguinte) + "-" + String(mesSeguinteNumero).padStart(2, "0");
+        }
+        const mesResumo =
+          mesFaturaAtualPorConta.get(id) ||
+          String(resumo.dueDate || resumo.balanceDueDate || "").substring(0, 7) ||
+          (proximaFatura ? proximaFatura.substring(0, 7) : "") ||
+          mesSeguinte;
+        const ajuste = ajustesPorChave.get(id + ":" + mesResumo);
+        if (!ajuste) continue;
+
+        resumo.valorOriginalPierre =
+          resumo.approx_current_bill_amount ??
+          resumo.approxCurrentBillAmount ??
+          null;
+        resumo.approx_current_bill_amount = Number(ajuste.valor) || 0;
+        resumo.ajusteManual = true;
+        resumo.valorAjusteManual = Number(ajuste.valor) || 0;
+      }
+
       for (const fatura of faturas) {
+        const id = String(fatura.accountId || "");
         const mesFatura = String(fatura.dueDate || "").substring(0, 7);
-        const chave = String(fatura.accountId || "") + ":" + mesFatura;
-        const ajuste = ajustesPorChave.get(chave);
+        const ajuste = ajustesPorChave.get(id + ":" + mesFatura);
         if (!ajuste) continue;
 
         fatura.valorOriginalPierre = fatura.totalAmount ?? fatura.valor ?? null;

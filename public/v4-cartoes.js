@@ -129,8 +129,27 @@
         const outros = cartoes.filter((o) => o.id !== c.id && (agrupamentoCartoes[String(o.id)]?.modo || "SEPARADO") === "SEPARADO");
         const faturasDoCartao = (state.faturas || []).filter((f) => String(f.accountId) === String(c.id));
         const faturaAtual = obterFaturaDestaqueDoCartao(faturasDoCartao);
-        const periodoFatura = String(faturaAtual?.dueDate || "").substring(0, 7);
-        const ajusteManualAtivo = faturaAtual?.ajusteManual === true;
+        const resumoAtual = (state.resumos || []).find((r) => String(r.account_id || r.accountId || "") === String(c.id));
+        const datasFatura = faturasDoCartao
+          .map((f) => String(f.dueDate || "").substring(0, 10))
+          .filter((data) => /^\d{4}-\d{2}-\d{2}$/.test(data))
+          .sort();
+        const hoje = new Date().toISOString().substring(0, 10);
+        const proximaFatura = datasFatura.find((data) => data >= hoje);
+        const ultimaFatura = datasFatura[datasFatura.length - 1] || "";
+        let mesSeguinte = "";
+        if (ultimaFatura) {
+          const [ano, mes] = ultimaFatura.split("-").map(Number);
+          const anoSeguinte = mes === 12 ? ano + 1 : ano;
+          const mesSeguinteNumero = mes === 12 ? 1 : mes + 1;
+          mesSeguinte = String(anoSeguinte) + "-" + String(mesSeguinteNumero).padStart(2, "0");
+        }
+        const periodoFatura =
+          String(c.vencimento || faturaAtual?.dueDate || resumoAtual?.dueDate || "").substring(0, 7) ||
+          proximaFatura?.substring(0, 7) ||
+          mesSeguinte;
+        const ajusteManualAtivo = resumoAtual?.ajusteManual === true || faturaAtual?.ajusteManual === true;
+        const valorOriginalPierre = resumoAtual?.valorOriginalPierre ?? faturaAtual?.valorOriginalPierre;
         const valorAtual = valorFaturaDoCartao(c);
         const opcoes = [
           `<option value="SEPARADO" ${atual === "SEPARADO" ? "selected" : ""}>Mostrar separado</option>`,
@@ -147,7 +166,7 @@
           <span class="v4c-valor" title="Fatura do ciclo informada pelo banco ou valor manual confirmado no banco">${valorAtual == null ? "Aguardando fatura" : esc(brl(valorAtual))}</span>
           <div class="v4c-ajustes">
             <button type="button" data-ajustar-fatura data-cartao="${esc(c.id)}" data-mes="${esc(periodoFatura)}" data-valor="${esc(valorAtual ?? "")}" ${periodoFatura ? "" : "disabled"}>${ajusteManualAtivo ? "Editar valor manual" : "Informar valor do banco"}</button>
-            ${ajusteManualAtivo ? `<button type="button" data-remover-ajuste-fatura data-cartao="${esc(c.id)}" data-mes="${esc(periodoFatura)}">Voltar ao Pierre</button><small>Manual · Pierre: ${esc(brl(faturaAtual.valorOriginalPierre))}</small>` : ""}
+            ${ajusteManualAtivo ? `<button type="button" data-remover-ajuste-fatura data-cartao="${esc(c.id)}" data-mes="${esc(periodoFatura)}">Voltar ao Pierre</button><small>Manual · Pierre: ${esc(brl(valorOriginalPierre))}</small>` : ""}
           </div>
           <select data-cartao="${esc(c.id)}" aria-label="Como mostrar ${esc(c.nome)}">${opcoes}</select>
         </li>`;
