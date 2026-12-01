@@ -8688,7 +8688,7 @@ function configurarFormularioCaixinha() {
 // CARREGAR DADOS
 // ==========================================
 
-async function carregarDados() {
+async function carregarDados(silencioso = false) {
   try {
     const connectionText = document.querySelector("#connectionText");
 
@@ -8805,11 +8805,14 @@ async function carregarDados() {
 
     await carregarCaixinhas();
 
+    const parcial = resultados.some(r => r.status === "rejected") || dadosFaturas?.parcial === true;
     if (connectionText) {
       connectionText.textContent =
         `${state.contas.length} contas · ` + `${state.cartoes.length} cartões` +
-        (resultados.some(r => r.status === "rejected") || dadosFaturas?.parcial ? " · atualização parcial" : "");
+        (parcial ? " · atualização parcial" : "");
     }
+    const nomesConsultas = ["Contas", "Transações", "Parcelamentos", "Faturas"];
+    return { ok: true, parcial, consultasComFalha: resultados.flatMap((r, i) => r.status === "rejected" ? [nomesConsultas[i]] : []) };
   } catch (erro) {
     console.error("Erro ao carregar dados:", erro);
 
@@ -8819,9 +8822,10 @@ async function carregarDados() {
       connectionText.textContent = "Erro na conexão";
     }
 
-    if (erro.message !== "Sua sessão expirou. Faça login novamente.") {
+    if (!silencioso && erro.message !== "Sua sessão expirou. Faça login novamente.") {
       alert("Erro ao carregar os dados: " + erro.message);
     }
+    return { ok: false, erro: erro.message };
   }
 }
 
@@ -8912,13 +8916,49 @@ function configurarBotaoAtualizar() {
     return;
   }
 
+  function exibirStatusAtualizacao(titulo, detalhes, tipo) {
+    let painel = document.querySelector("#refreshStatusPanel");
+    if (!painel) {
+      painel = document.createElement("div");
+      painel.id = "refreshStatusPanel";
+      painel.className = "panel v3-note";
+      painel.style.marginBottom = "16px";
+      painel.style.padding = "14px";
+      painel.setAttribute("role", "status");
+      painel.setAttribute("aria-live", "polite");
+      botaoAtualizar.closest(".topbar").after(painel);
+    }
+    painel.replaceChildren();
+    painel.style.borderLeft = "3px solid " + (tipo === "erro" ? "#ef4444" : tipo === "aviso" ? "#f59e0b" : "#16a34a");
+    const cabecalho = document.createElement("strong");
+    cabecalho.textContent = titulo;
+    painel.append(cabecalho);
+    for (const linha of detalhes) {
+      const texto = document.createElement("div");
+      texto.textContent = linha;
+      texto.style.marginTop = "4px";
+      painel.append(texto);
+    }
+    const fechar = document.createElement("button");
+    fechar.type = "button";
+    fechar.className = "refresh";
+    fechar.textContent = "Fechar";
+    fechar.style.marginTop = "8px";
+    fechar.addEventListener("click", () => { painel.hidden = true; });
+    painel.append(fechar);
+    painel.hidden = false;
+  }
+
   botaoAtualizar.addEventListener("click", async () => {
+    if (botaoAtualizar.disabled) return;
     try {
       botaoAtualizar.disabled = true;
 
       window.v4ForcarAtualizacao = true;
 
       botaoAtualizar.textContent = "↻ Sincronizando...";
+      const painelAnterior = document.querySelector("#refreshStatusPanel");
+      if (painelAnterior) painelAnterior.hidden = true;
 
       // Primeiro solicitar ao Pierre a atualização real do Open Finance.
       // Antes o botão só ignorava o cache local por 60 segundos.
@@ -8927,6 +8967,7 @@ function configurarBotaoAtualizar() {
       try {
         resultadoPierre = await buscarDados("/api/pierre/sincronizar", { method: "POST" });
       } catch (erro) {
+        if (erro.message === "Sua sessão expirou. Faça login novamente.") throw erro;
         erroPierre = erro.message;
         console.warn("Atualização Pierre não concluída:", erro);
       }
@@ -8945,10 +8986,12 @@ function configurarBotaoAtualizar() {
       try {
         resultadoCaixinhas = await sincronizarCaixinhas();
       } catch (erro) {
+        if (erro.message === "Sua sessão expirou. Faça login novamente.") throw erro;
         erroCaixinhas = erro.message;
         console.warn("Caixinhas não sincronizadas:", erro);
       }
-      await carregarDados();
+      const leitura = await carregarDados(true);
+      if (leitura?.erro === "Sua sessão expirou. Faça login novamente.") return;
 
       const detalhes = [];
       if (resultadoPierre?.sucesso) {
@@ -8974,16 +9017,21 @@ function configurarBotaoAtualizar() {
       } else {
         detalhes.push("Pierre: " + (erroPierre || "não foi possível confirmar a atualização."));
       }
-      const quantidade = resultadoCaixinhas?.sincronizadas?.length || 0;
-      detalhes.push("Caixinhas: " + quantidade + " nova(s) movimentação(ões) sincronizada(s).");
-      if (erroCaixinhas) detalhes.push("Caixinhas: " + erroCaixinhas);
-      detalhes.push("As faturas ainda dependem dos dados liberados pelos bancos no Open Finance.");
-      alert("Atualização solicitada.\n\n" + detalhes.join("\n"));
+      if (erroCaixinhas) {
+        detalhes.push("Caixinhas: " + erroCaixinhas);
+      } else if (resultadoCaixinhas) {
+        const quantidade = resultadoCaixinhas.sincronizadas?.length || 0;
+        detalhes.push("Caixinhas: " + quantidade + " nova(s) movimentação(ões) sincronizada(s).");
+      }
+      if (!leitura?.ok) detalhes.push("Consulta dos dados: " + (leitura?.erro || "não concluída."));
+      else if (leitura.parcial) detalhes.push("Consulta parcial. " + (leitura.consultasComFalha.length ? "Falha em: " + leitura.consultasComFalha.join(", ") + "." : "Há informações de fatura ainda parciais."));
+      const pendente = !resultadoPierre?.sucesso || resultadoPierre.recente || resultadoPierre.emAndamento > 0 || resultadoPierre.precisamAcao > 0 || resultadoPierre.falhas > 0 || !leitura?.ok || leitura.parcial || !!erroCaixinhas || !resultadoPierre.atualizadas;
+      exibirStatusAtualizacao(!leitura?.ok ? "Não foi possível concluir a consulta" : pendente ? "Dados consultados — atualização bancária não totalmente confirmada" : "Atualização concluída", detalhes, !leitura?.ok ? "erro" : pendente ? "aviso" : "ok");
     } catch (erro) {
       console.error("Erro ao atualizar:", erro);
 
       if (erro.message !== "Sua sessão expirou. Faça login novamente.") {
-        alert("Erro ao sincronizar:\n\n" + erro.message);
+        exibirStatusAtualizacao("Erro ao sincronizar", [erro.message], "erro");
       }
     } finally {
       window.v4ForcarAtualizacao = false;
