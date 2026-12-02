@@ -493,7 +493,13 @@ function v3InjetarDashboard() {
     <article class="card">
       <span>Investimentos</span>
       <strong id="v3DashboardInvestments">—</strong>
-      <small id="v3DashboardInvestmentsDetail">Bolsa + poupança do Inter · saldo observado</small>
+      <small id="v3DashboardInvestmentsDetail">Bolsa + renda fixa · valores da carteira</small>
+    </article>
+    <article class="card" id="v3DashboardInvestmentTotalsCard">
+      <span>Investimentos totais</span>
+      <strong id="v3DashboardInvestmentTotals">—</strong>
+      <small id="v3DashboardInvestmentTotalsDetail">Aguardando saldos por instituição.</small>
+      <small id="v3DashboardInvestmentTotalsCash" style="display:block;margin-top:6px"></small>
     </article>
     <article class="card">
       <span>Bancos internacionais</span>
@@ -1138,7 +1144,24 @@ function v3RenderizarTabelaInvestimentos() {
   }
 }
 
+function v3RenderizarTotaisConferidos() {
+  const total = document.querySelector("#v3DashboardInvestmentTotals");
+  const detalhe = document.querySelector("#v3DashboardInvestmentTotalsDetail");
+  const caixa = document.querySelector("#v3DashboardInvestmentTotalsCash");
+  if (!total || !detalhe || !caixa) return;
+  const registros = v3State.investimentos.conferencias;
+  const bancos = [["Banco Inter", "Inter"], ["Nubank", "Nubank"]];
+  const valido = v => v != null && v !== "" && Number.isFinite(Number(v)) && Number(v) >= 0;
+  const itens = bancos.map(([id,nome]) => ({nome, dado: Array.isArray(registros) ? registros.find(p => p.instituicao === id) : null}));
+  const conhecidos = itens.filter(x => valido(x.dado?.patrimonio));
+  const disponiveis = itens.filter(x => valido(x.dado?.saldo_reinvestir));
+  total.textContent = conhecidos.length ? v3Dinheiro(conhecidos.reduce((s,x)=>s+Math.round(Number(x.dado.patrimonio)*100),0)/100) + (conhecidos.length < bancos.length ? " · parcial" : "") : "Indisponível";
+  detalhe.textContent = itens.map(({nome,dado})=>nome+" "+(valido(dado?.patrimonio) ? v3Dinheiro(Number(dado.patrimonio))+(dado.data_patrimonio?" ("+v3DataCurta(dado.data_patrimonio)+")":"") : "a conferir")).join(" · ") + " · saldos informados, não cotações em tempo real";
+  caixa.textContent = disponiveis.length ? "Disponível para reinvestir: "+v3Dinheiro(disponiveis.reduce((s,x)=>s+Math.round(Number(x.dado.saldo_reinvestir)*100),0)/100)+(disponiveis.length < bancos.length ? " · parcial" : "")+" · "+itens.map(({nome,dado})=>nome+" "+(valido(dado?.saldo_reinvestir) ? v3Dinheiro(Number(dado.saldo_reinvestir)) : "a conferir")).join(" · ")+" (saldos separados)" : "Saldo para reinvestir não informado.";
+}
+
 function v3RenderizarConferencias() {
+  v3RenderizarTotaisConferidos();
   const el = document.querySelector("#v3InstitutionSnapshots");
   if (!el) return;
   const registros = v3State.investimentos.conferencias;
@@ -1784,6 +1807,7 @@ function v3FaturasAtuais() {
 }
 
 async function v3AtualizarDashboard() {
+  v3RenderizarTotaisConferidos();
   if (typeof state === "undefined") return;
 
   const contas = (state.contas || []).reduce((s, c) => s + Number(c.saldo || 0), 0);
