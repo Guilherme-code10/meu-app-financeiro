@@ -1015,15 +1015,24 @@ async function pierreRequestSemCache(endpoint, params = {}) {
     }
   });
 
-  const resposta = await fetch(url, {
-    method: "GET",
-
-    headers: {
-      Authorization: `Bearer ${process.env.PIERRE_API_KEY}`,
-    },
-  });
-
-  const textoResposta = await resposta.text();
+  // Uma consulta externa lenta não deve manter as telas aguardando indefinidamente.
+  // O limite vale também para o recebimento do corpo; não afeta manual-update.
+  const signal = AbortSignal.timeout(15000);
+  let resposta;
+  let textoResposta;
+  try {
+    resposta = await fetch(url, {
+      method: "GET",
+      signal,
+      headers: {
+        Authorization: `Bearer ${process.env.PIERRE_API_KEY}`,
+      },
+    });
+    textoResposta = await resposta.text();
+  } catch (erro) {
+    if (signal.aborted) throw new Error("Pierre: tempo limite de consulta atingido. Dados anteriores preservados quando disponíveis.");
+    throw erro;
+  }
 
   let dados;
 
