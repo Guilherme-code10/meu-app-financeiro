@@ -50,7 +50,19 @@ async function v3Api(url, opcoes = {}) {
   if (typeof buscarDados !== "function") {
     throw new Error("Cliente autenticado indisponível.");
   }
-  return buscarDados(url, opcoes);
+  // Limite apenas consultas de leitura; não interromper gravações em andamento.
+  const leitura = !opcoes.method || String(opcoes.method).toUpperCase() === "GET";
+  if (!leitura || opcoes.signal || typeof AbortController === "undefined") return buscarDados(url, opcoes);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 18000);
+  try {
+    return await buscarDados(url, {...opcoes, signal:controller.signal});
+  } catch (erro) {
+    if (controller.signal.aborted) throw new Error("Consulta demorou demais. Tente novamente.");
+    throw erro;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function v3InjetarNavegacao() {
@@ -2487,23 +2499,42 @@ async function v3AtualizarInterPoupanca(evento) {
   }finally{if(btn)btn.disabled=false;}
 }
 
-async function v3CarregarTudo() {
-  v3DecorarCartoes();
-  v3Simular();
+let v3CargaEmAndamento = null;
+let v3DetalhesEmAndamento = null;
+let v3DetalhesEm = 0;
 
-  await v3CarregarIntegracoes();
+function v3CarregarDetalhesInvestimentos() {
+  if (v3DetalhesEmAndamento) return v3DetalhesEmAndamento;
+  if (Date.now() - v3DetalhesEm < 60000) return Promise.resolve();
+  v3DetalhesEmAndamento = (async () => {
+    if (v3CargaEmAndamento) await v3CargaEmAndamento;
+    if (!document.querySelector("#investimentos")?.classList.contains("active")) return;
+    await Promise.allSettled([
+      v3BuscarMercado(v3State.mercado.ticker, v3State.mercado.periodo),
+      v3ConferirPosicoesSemAlterar(),
+      v3ConferirOperacoesBelvo(),
+      v3BuscaAutomaticaPierreQuandoInvestimentos(),
+    ]);
+    v3DetalhesEm = Date.now();
+  })().finally(() => { v3DetalhesEmAndamento = null; });
+  return v3DetalhesEmAndamento;
+}
 
-  await Promise.allSettled([
-    v3CarregarInvestimentos(),
-    v3CarregarInterPoupanca(),
-    v3CarregarMoedas(),
-    v3BuscarMercado(v3State.mercado.ticker, v3State.mercado.periodo),
-  ]);
-
-  await v3ConferirPosicoesSemAlterar();
-  await v3ConferirOperacoesBelvo();
-  await v3BuscaAutomaticaPierreQuandoInvestimentos();
-  await v3AtualizarDashboard();
+function v3CarregarTudo() {
+  if (v3CargaEmAndamento) return v3CargaEmAndamento;
+  v3CargaEmAndamento = (async () => {
+    v3DecorarCartoes();
+    v3Simular();
+    // O saldo informado não depende do mercado nem do diagnóstico externo.
+    await Promise.allSettled([
+      v3CarregarInterPoupanca(),
+      v3CarregarIntegracoes(),
+      v3CarregarInvestimentos(),
+      v3CarregarMoedas(),
+    ]);
+    await v3AtualizarDashboard();
+  })().finally(() => { v3CargaEmAndamento = null; });
+  return v3CargaEmAndamento;
 }
 
 v3InjetarNavegacao();
@@ -2518,7 +2549,7 @@ if (typeof navegar === "function") {
     v3NavegarBase(secao);
     const titulo = document.querySelector("#pageTitle");
     if (titulo && secao === "investimentos") titulo.textContent = "Investimentos";
-    if (secao === "investimentos") v3BuscaAutomaticaPierreQuandoInvestimentos().catch(() => {});
+    if (secao === "investimentos") v3CarregarDetalhesInvestimentos().catch(console.warn);
     if (titulo && secao === "moedas") titulo.textContent = "Bancos internacionais";
   };
 }
@@ -2534,9 +2565,15 @@ if (typeof mostrarCartoesEFaturas === "function") {
 
 if (typeof carregarDados === "function") {
   const v3CarregarDadosBase = carregarDados;
-  carregarDados = async function v3CarregarDados() {
-    const resultado = await v3CarregarDadosBase();
-    await v3CarregarTudo();
+  carregarDados = async function v3CarregarDados(...args) {
+    const resultado = await v3CarregarDadosBase(...args);
+    if (resultado?.erro === "Sua sessão expirou. Faça login novamente.") return resultado;
+    // Não bloquear o dashboard/contas fixas por consultas auxiliares.
+    v3CarregarTudo().then(() => {
+      if (document.querySelector("#investimentos")?.classList.contains("active")) {
+        return v3CarregarDetalhesInvestimentos();
+      }
+    }).catch(erro => console.warn("Dados complementares indisponíveis:", erro));
     return resultado;
   };
 }
