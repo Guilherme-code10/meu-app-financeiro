@@ -1720,6 +1720,61 @@ function janelaFaturaPierre(cartao, faturas, diaFechamento, hoje) {
   return {vencimento,inicio,fim,vencimentoEstimado: vencimento !== explicito && !noMes};
 }
 
+// A API retorna um envelope agregado e os dados individuais em accounts.
+function extrairResumoPierre(dados, idEsperado, cartao) {
+  const entradas = [];
+  const valor = v => v == null || String(v).trim() === "" || !Number.isFinite(Number(v)) ? null : Math.abs(Number(v));
+  function coletar(no, profundidade = 0, idPai = "") {
+    if (!no || typeof no !== "object" || profundidade > 4 || no.success === false) return;
+    if (Array.isArray(no)) { no.forEach(x=>coletar(x,profundidade+1,idPai)); return; }
+    if (Array.isArray(no.accounts) && no.accounts.length) {
+      no.accounts.forEach(x=>coletar(x,profundidade+1,""));
+      return;
+    }
+    const id = String(no.account_id || no.accountId || idPai || "");
+    const conta = id || (idEsperado && profundidade === 0 ? idEsperado : "");
+    if (conta && (!idEsperado || conta === idEsperado)) {
+      const calculado = valor(no.calculated_bill_amount ?? no.calculatedBillAmount);
+      const aproximado = valor(no.approx_current_bill_amount ?? no.approxCurrentBillAmount);
+      const informado = valor(no.current_bill_amount ?? no.currentBillAmount);
+      const total = valor(no.totalAmount);
+      const saldo = valor(cartao?.balance ?? cartao?.accountBalance);
+      const usado = valor(no.used_credit_limit ?? no.usedCreditLimit);
+      const pareceSaldo = v => v !== null && v > 0 && [saldo,usado].some(s=>s !== null && Math.abs(s-v)<0.005);
+      const oficial = no.isOfficialBillAmount === true;
+      // O campo current_bill_amount/totalAmount já coincidiu com toda a dívida
+      // do cartão em produção. Não tratá-lo como fatura se houver esse conflito.
+      const oficialCandidato = informado ?? total;
+      let escolhido = null, fonte = "", confirmado = false;
+      if (oficial && oficialCandidato !== null && !pareceSaldo(oficialCandidato)) {
+        escolhido=oficialCandidato; fonte="VALOR_OFICIAL"; confirmado=true;
+      } else if (calculado !== null) {
+        escolhido=calculado; fonte="CALCULATED_BILL_AMOUNT";
+      } else if (aproximado !== null && !pareceSaldo(aproximado)) {
+        escolhido=aproximado; fonte="APPROX_CURRENT_BILL_AMOUNT";
+      } else if (!oficial && informado !== null && !pareceSaldo(informado)) {
+        escolhido=informado; fonte="CURRENT_BILL_AMOUNT";
+      } else if (total !== null && !pareceSaldo(total) && no.isOfficialBillAmount !== undefined) {
+        escolhido=total; fonte="TOTAL_AMOUNT";
+      }
+      if (escolhido !== null) {
+        entradas.push({...no,account_id:conta,approx_current_bill_amount:escolhido,
+          isOfficialBillAmount:confirmado,fonte_valor:fonte,
+          dueDate:no.balance_due_date || no.due_date || no.dueDate || no.balanceDueDate || null,
+          period_start:no.period_start || no.periodStart || null,
+          period_end:no.period_end || no.periodEnd || null});
+        return;
+      }
+    }
+    for (const [chave,filho] of Object.entries(no)) {
+      if (["transactions","creditData"].includes(chave) || !filho || typeof filho !== "object") continue;
+      coletar(filho,profundidade+1,id || (/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(chave)?chave:""));
+    }
+  }
+  if (dados?.success !== false) coletar(dados?.data);
+  return entradas;
+}
+
 async function consultarFaturas(req, res) {
   try {
     const accountId = req.query.accountId || null;
@@ -1756,45 +1811,7 @@ async function consultarFaturas(req, res) {
     const janelasPorConta = new Map();
     const hojeBancario = new Date().toLocaleDateString("sv-SE",{timeZone:"America/Sao_Paulo"});
     function incorporarResumos(dados, idEsperado = null, cartao = null) {
-      // A consulta geral pode retornar lista; a individual retorna objeto.
-      // Percorrer somente estruturas de resposta e aceitar valores explícitos.
-      const entradas = [];
-      function coletar(no, profundidade = 0, idPai = "") {
-        if (!no || typeof no !== "object" || profundidade > 4 || no.success === false) return;
-        if (Array.isArray(no)) {
-          for (const item of no) coletar(item, profundidade + 1, idPai);
-          return;
-        }
-        const id = String(no.account_id || no.accountId || idPai || "");
-        // Formato antigo: approx_current_bill_amount.
-        // Formato atual da consulta por cartão (visto nos logs em 27/11/2026):
-        // data = { totalAmount, isOfficialBillAmount, totalTransactions, accounts, ... }
-        const formatoTotal =
-          no.totalAmount != null &&
-          (no.isOfficialBillAmount !== undefined || no.totalTransactions !== undefined);
-        const bruto =
-          no.approx_current_bill_amount ??
-          no.approxCurrentBillAmount ??
-          no.current_bill_amount ??
-          no.currentBillAmount ??
-          (formatoTotal ? no.totalAmount : undefined);
-        if (bruto != null && String(bruto).trim() !== "" && Number.isFinite(Number(bruto))) {
-          const contaInterna = Array.isArray(no.accounts) && no.accounts.length === 1 ? no.accounts[0] : null;
-          entradas.push({
-            ...(contaInterna && typeof contaInterna === "object" ? contaInterna : {}),
-            ...no,
-            approx_current_bill_amount: Math.abs(Number(bruto)),
-            // Na consulta por cartão, o cartão é o que foi pedido
-            account_id: (formatoTotal && idEsperado) || id || String(contaInterna?.account_id || contaInterna?.accountId || contaInterna?.id || "") || idEsperado || "",
-          });
-          return;
-        }
-        for (const [chave, filho] of Object.entries(no)) {
-          if (!filho || typeof filho !== "object") continue;
-          coletar(filho, profundidade + 1, id || (/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(chave) ? chave : ""));
-        }
-      }
-      coletar(dados?.data);
+      const entradas = extrairResumoPierre(dados,idEsperado,cartao);
       console.info("[PIERRE_FATURAS] resposta", JSON.stringify({
         individual: Boolean(idEsperado), success: dados?.success ?? null,
         formato: Array.isArray(dados?.data) ? "array" : typeof dados?.data,
@@ -2156,7 +2173,7 @@ async function consultarFaturas(req, res) {
           null;
         // Manter a anotação manual auditável; uma fonte oficial nova prevalece.
         resumo.valorAjusteManual = Number(ajuste.valor) || 0;
-        resumo.ajusteManual = resumo.tipo_valor !== "FATURA_OFICIAL";
+        resumo.ajusteManual = resumo.tipo_valor !== "FATURA_OFICIAL" && Number(resumo.approx_current_bill_amount) === 0 && Number(resumo.transactionCount ?? resumo.totalTransactions ?? 0) === 0;
         if (resumo.ajusteManual) resumo.approx_current_bill_amount = resumo.valorAjusteManual;
       }
 
