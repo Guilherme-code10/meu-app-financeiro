@@ -7887,39 +7887,33 @@ function dataVencimentoFatura(fatura) {
   return Number.isNaN(data.getTime()) ? null : data;
 }
 
-// Fatura FECHADA (get-bills do Pierre) que vence no ciclo atual.
-// Prefere a que veio direto do Pierre; a cópia salva no banco só
-// entra se o Pierre não trouxe essa fatura.
-function obterFaturaDoCicloAtual(faturas) {
+// A fatura bancária atual tem referência própria, independente do ciclo
+// de receitas/despesas (11 a 10). Faturas antigas ficam no histórico.
+function obterFaturaDoCicloAtual(faturas, cartao = null, referencia = new Date()) {
   if (!Array.isArray(faturas) || !faturas.length) return null;
-  const { inicio, fim } = obterJanelaCicloFaturas();
-  const doCiclo = faturas
-    .filter(f => {
-      if (f?.virtual === true || f?.totalAmount == null || f?.totalAmount === "") return false;
-      const data = dataVencimentoFatura(f);
-      return data && data >= inicio && data <= fim;
-    })
-    .sort((a, b) => dataVencimentoFatura(a) - dataVencimentoFatura(b));
-  return doCiclo.find(f => f.sincronizada !== true) || doCiclo[0] || null;
+  const id = String(cartao?.id || faturas[0]?.accountId || "");
+  const resumo = (state.resumos || []).find(r => String(r.account_id || r.accountId || "") === id && r.desatualizado !== true);
+  const mesHoje = referencia.toLocaleDateString("sv-SE",{timeZone:"America/Sao_Paulo"}).slice(0,7);
+  const venc = String(resumo?.vencimento_referencia || cartao?.vencimento || "").slice(0,10);
+  const mes = /^\d{4}-\d{2}-\d{2}$/.test(venc) && venc.slice(0,7) >= mesHoje ? venc.slice(0,7) : mesHoje;
+  const candidatas = faturas.filter(f => f.virtual !== true && f.totalAmount != null && f.totalAmount !== "" && Number.isFinite(Number(f.totalAmount)) && String(f.dueDate || "").slice(0,7) === mes);
+  candidatas.sort((a,b) => Number(b.sincronizada !== true || b.oficial === true) - Number(a.sincronizada !== true || a.oficial === true) || Number(String(b.dueDate).slice(0,10) === venc) - Number(String(a.dueDate).slice(0,10) === venc));
+  return candidatas[0] || null;
 }
 
-function obterFaturaDestaqueDoCartao(faturas) {
-  if (!Array.isArray(faturas) || !faturas.length) return null;
-  // 1º: fatura real que vence dentro do ciclo atual (11 → 10).
-  const doCiclo = obterFaturaDoCicloAtual(faturas);
-  if (doCiclo) return doCiclo;
-  // Sem fatura no ciclo: próxima fatura real com vencimento próximo.
-  const agora = new Date();
-  const inicio = new Date(agora.getFullYear(), agora.getMonth(), agora.getDate());
-  const limite = new Date(inicio);
-  limite.setDate(limite.getDate() + 65);
-  return faturas
-    .filter(f => {
-      if (f?.virtual === true) return false;
-      const data = dataVencimentoFatura(f);
-      return data && data >= inicio && data <= limite;
-    })
-    .sort((a, b) => dataVencimentoFatura(a) - dataVencimentoFatura(b))[0] || null;
+function obterFaturaDestaqueDoCartao(faturas, cartao = null) {
+  return obterFaturaDoCicloAtual(faturas,cartao);
+}
+
+function fonteFaturaAtual(cartao, faturas = (state.faturas || []).filter(f => String(f.accountId) === String(cartao.id))) {
+  const fatura = obterFaturaDoCicloAtual(faturas,cartao);
+  const resumo = (state.resumos || []).find(r => String(r.account_id || r.accountId || "") === String(cartao.id) && r.desatualizado !== true);
+  const valorResumo = obterValorResumoAtualPorCartao(cartao);
+  if (valorResumo != null && resumo?.tipo_valor === "FATURA_OFICIAL") return {fatura:null,resumo,valor:valorResumo};
+  if (fatura && (fatura.sincronizada !== true || fatura.oficial === true)) return {fatura,resumo:null,valor:obterValorCorretoFatura(cartao,fatura)};
+  if (valorResumo != null) return {fatura:null,resumo,valor:valorResumo};
+  if (fatura) return {fatura,resumo:null,valor:obterValorCorretoFatura(cartao,fatura)};
+  return {fatura:null,resumo:null,valor:null};
 }
 
 function obterNomeMesFatura(fatura) {
@@ -8125,15 +8119,7 @@ function formatarValorInformado(valor) {
 // Retorna null quando a fatura do ciclo não foi fornecida pelo Pierre.
 // Não confundir falta de dados com uma fatura de R$ 0,00.
 function valorFaturaDoCartao(cartao) {
-  const faturas = (state.faturas || []).filter(f => String(f.accountId) === String(cartao.id));
-  // Até o dia 10 vale a fatura que vence no ciclo atual, mesmo que o
-  // banco já tenha aberto a próxima (o resumo do Pierre é a fatura aberta).
-  const doCiclo = obterFaturaDoCicloAtual(faturas);
-  if (doCiclo) return obterValorCorretoFatura(cartao, doCiclo);
-  const resumo = obterValorResumoAtualPorCartao(cartao);
-  if (resumo != null) return resumo;
-  const fatura = obterFaturaDestaqueDoCartao(faturas);
-  return fatura ? obterValorCorretoFatura(cartao, fatura) : null;
+  return fonteFaturaAtual(cartao).valor;
 }
 
 function mostrarCartoesEFaturas() {
@@ -8143,7 +8129,7 @@ function mostrarCartoesEFaturas() {
   if (labelCiclo) {
     const { inicio, fim } = obterJanelaCicloFaturas();
     const fmt = d => d.toLocaleDateString("pt-BR", { day: "2-digit", month: "short" }).replace(".", "");
-    labelCiclo.textContent = `Ciclo ${fmt(inicio)} → ${fmt(fim)} · novas faturas a partir do dia 11`;
+    labelCiclo.textContent = "Faturas atuais · vencimento de cada cartão";
   }
 
   if (!container) {
@@ -8170,10 +8156,8 @@ function mostrarCartoesEFaturas() {
         .filter((fatura) => String(fatura.accountId) === String(cartao.id))
         .sort((a, b) => new Date(b.dueDate) - new Date(a.dueDate));
 
-      const faturaAtual =
-        obterFaturaDestaqueDoCartao(
-          faturas,
-        );
+      const fonteAtual = fonteFaturaAtual(cartao,faturas);
+      const faturaAtual = fonteAtual.fatura;
 
       const resumoAtual =
         (state.resumos || []).find(
@@ -8185,7 +8169,7 @@ function mostrarCartoesEFaturas() {
             ) === String(cartao.id)
         );
 
-      const valorResumo = obterFaturaDoCicloAtual(faturas) ? null : obterValorResumoAtualPorCartao(cartao);
+      const valorResumo = fonteAtual.resumo ? fonteAtual.valor : null;
 
       const limiteCartao = resumoAtual?.desatualizado === true ? cartao.limite ?? resumoAtual.credit_limit ?? null : resumoAtual?.credit_limit ?? resumoAtual?.creditLimit ?? cartao.limite ?? null;
       const limiteDisponivelCartao = resumoAtual?.desatualizado === true ? cartao.limiteDisponivel ?? resumoAtual.available_credit_limit ?? null : resumoAtual?.available_credit_limit ?? resumoAtual?.availableCreditLimit ?? cartao.limiteDisponivel ?? null;
@@ -8253,7 +8237,7 @@ function mostrarCartoesEFaturas() {
               <div class="meta">
                 ${
                   valorResumo != null
-                    ? "Resumo aproximado da fatura atual (Pierre)"
+                    ? resumoAtual?.ajusteManual === true ? "Valor manual informado" : resumoAtual?.tipo_valor === "FATURA_OFICIAL" ? "Fatura atual oficial (Pierre)" : "Fatura estimada (Pierre)"
                     : faturaAtual
                       ? obterNomeMesFatura(faturaAtual) + (faturaAtual.sincronizada ? " · fatura sincronizada" : " · banco")
                       : "Fatura atual indisponível na integração"
@@ -8299,7 +8283,8 @@ function mostrarCartoesEFaturas() {
                   </div>` : ""}
                 ${resumoAtual?.transactionsInfo ? `
                   <div class="meta">${escapar(resumoAtual.transactionsInfo)}</div>` : ""}
-                <div class="meta">Valor aproximado, sujeito a atraso do Open Finance. Parcelas futuras são previsões separadas.</div>
+                ${resumoAtual?.vencimento_referencia ? `<div class="meta">Vencimento ${resumoAtual.vencimento_estimado ? "previsto" : "informado"}: ${dataBR(resumoAtual.vencimento_referencia)}</div>` : ""}
+                ${resumoAtual?.tipo_valor === "FATURA_OFICIAL" ? "" : '<div class="meta">Valor aproximado, sujeito a atraso do Open Finance. Parcelas futuras são previsões separadas.</div>'}
               ` : ""}
 
               <div class="meta">
