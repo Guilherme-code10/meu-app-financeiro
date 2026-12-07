@@ -128,29 +128,13 @@
         const atual = config.modo === "SOMAR" ? `SOMAR|${config.somarEm}` : config.modo || "SEPARADO";
         const outros = cartoes.filter((o) => o.id !== c.id && (agrupamentoCartoes[String(o.id)]?.modo || "SEPARADO") === "SEPARADO");
         const faturasDoCartao = (state.faturas || []).filter((f) => String(f.accountId) === String(c.id));
-        const faturaAtual = obterFaturaDestaqueDoCartao(faturasDoCartao);
-        const resumoAtual = (state.resumos || []).find((r) => String(r.account_id || r.accountId || "") === String(c.id));
-        const datasFatura = faturasDoCartao
-          .map((f) => String(f.dueDate || "").substring(0, 10))
-          .filter((data) => /^\d{4}-\d{2}-\d{2}$/.test(data))
-          .sort();
-        const hoje = new Date().toISOString().substring(0, 10);
-        const proximaFatura = datasFatura.find((data) => data >= hoje);
-        const ultimaFatura = datasFatura[datasFatura.length - 1] || "";
-        let mesSeguinte = "";
-        if (ultimaFatura) {
-          const [ano, mes] = ultimaFatura.split("-").map(Number);
-          const anoSeguinte = mes === 12 ? ano + 1 : ano;
-          const mesSeguinteNumero = mes === 12 ? 1 : mes + 1;
-          mesSeguinte = String(anoSeguinte) + "-" + String(mesSeguinteNumero).padStart(2, "0");
-        }
-        const periodoFatura =
-          String(c.vencimento || faturaAtual?.dueDate || resumoAtual?.dueDate || "").substring(0, 7) ||
-          proximaFatura?.substring(0, 7) ||
-          mesSeguinte;
+        const fonteAtual = fonteFaturaAtual(c,faturasDoCartao);
+        const faturaAtual = fonteAtual.fatura;
+        const resumoAtual = fonteAtual.resumo;
+        const periodoFatura = String(resumoAtual?.vencimento_referencia || faturaAtual?.dueDate || c.vencimento || "").substring(0,7);
         const ajusteManualAtivo = resumoAtual?.ajusteManual === true || faturaAtual?.ajusteManual === true;
         const valorOriginalPierre = resumoAtual?.valorOriginalPierre ?? faturaAtual?.valorOriginalPierre;
-        const valorAtual = valorFaturaDoCartao(c);
+        const valorAtual = fonteAtual.valor;
         const opcoes = [
           `<option value="SEPARADO" ${atual === "SEPARADO" ? "selected" : ""}>Mostrar separado</option>`,
           ...outros.map(
@@ -192,7 +176,7 @@
     diagnosticoEnviado = true;
     const cartoes = state.cartoes.map((c) => {
       const config = agrupamentoCartoes[String(c.id)] || { modo: "SEPARADO" };
-      const temResumo = (state.resumos || []).some((r) => String(r.account_id || r.accountId || "") === String(c.id));
+      const temResumo = Boolean(fonteFaturaAtual(c).resumo);
       return {
         id: c.id,
         modo: modoCartao(c),
