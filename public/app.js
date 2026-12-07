@@ -3342,7 +3342,7 @@ function obterResumoFaturasMesAtual() {
     });
     const entradas = cartoesAtual.map(cartao => ({
       accountId: cartao.id,
-      valor: valorFaturaDoCartao(cartao),
+      valor: obterValorResumoAtualPorCartao(cartao),
     }));
     const informadas = entradas.filter(c => c.valor != null);
     const pendentes = entradas.length - informadas.length;
@@ -7864,58 +7864,21 @@ async function excluirCaixinha(id) {
 // CARTÕES E FATURAS
 // ==========================================
 
-// Ciclo das faturas: do dia 11 ao dia 10 do mês seguinte.
-// Até o dia 10 continuam valendo as faturas que vencem no ciclo atual
-// (mesmo que o vencimento já tenha passado); a partir do dia 11
-// começam as faturas do ciclo seguinte.
-function obterJanelaCicloFaturas(referencia = new Date()) {
-  let ano = referencia.getFullYear();
-  let mes = referencia.getMonth();
-  if (referencia.getDate() <= 10) {
-    mes -= 1;
-    if (mes < 0) { mes = 11; ano -= 1; }
-  }
-  return {
-    inicio: new Date(ano, mes, 11, 0, 0, 0, 0),
-    fim: new Date(ano, mes + 1, 10, 23, 59, 59, 999),
-  };
-}
-
-function dataVencimentoFatura(fatura) {
-  if (!fatura?.dueDate) return null;
-  const data = new Date(String(fatura.dueDate).slice(0, 10) + "T12:00:00");
-  return Number.isNaN(data.getTime()) ? null : data;
-}
-
-function obterFaturaDoCicloAtual(faturas) {
-  if (!Array.isArray(faturas) || !faturas.length) return null;
-  const { inicio, fim } = obterJanelaCicloFaturas();
-  return faturas
-    .filter(f => {
-      if (f?.virtual === true) return false;
-      const data = dataVencimentoFatura(f);
-      return data && data >= inicio && data <= fim;
-    })
-    .sort((a, b) => dataVencimentoFatura(a) - dataVencimentoFatura(b))[0] || null;
-}
-
 function obterFaturaDestaqueDoCartao(faturas) {
   if (!Array.isArray(faturas) || !faturas.length) return null;
-  // 1º: fatura real que vence dentro do ciclo atual (11 → 10).
-  const doCiclo = obterFaturaDoCicloAtual(faturas);
-  if (doCiclo) return doCiclo;
-  // Sem fatura no ciclo: próxima fatura real com vencimento próximo.
+  // Exibe apenas faturas reais com vencimento futuro próximo. Não usa
+  // a fatura antiga nem faturas virtuais como valor da fatura atual.
   const agora = new Date();
   const inicio = new Date(agora.getFullYear(), agora.getMonth(), agora.getDate());
   const limite = new Date(inicio);
   limite.setDate(limite.getDate() + 65);
   return faturas
     .filter(f => {
-      if (f?.virtual === true) return false;
-      const data = dataVencimentoFatura(f);
-      return data && data >= inicio && data <= limite;
+      if (!f?.dueDate || f.virtual === true) return false;
+      const data = new Date(String(f.dueDate).slice(0, 10) + "T12:00:00");
+      return !Number.isNaN(data.getTime()) && data >= inicio && data <= limite;
     })
-    .sort((a, b) => dataVencimentoFatura(a) - dataVencimentoFatura(b))[0] || null;
+    .sort((a,b) => new Date(a.dueDate) - new Date(b.dueDate))[0] || null;
 }
 
 function obterNomeMesFatura(fatura) {
@@ -8121,26 +8084,15 @@ function formatarValorInformado(valor) {
 // Retorna null quando a fatura do ciclo não foi fornecida pelo Pierre.
 // Não confundir falta de dados com uma fatura de R$ 0,00.
 function valorFaturaDoCartao(cartao) {
-  const faturas = (state.faturas || []).filter(f => String(f.accountId) === String(cartao.id));
-  // Até o dia 10 vale a fatura que vence no ciclo atual, mesmo que o
-  // banco já tenha aberto a próxima (o resumo do Pierre é a fatura aberta).
-  const doCiclo = obterFaturaDoCicloAtual(faturas);
-  if (doCiclo) return obterValorCorretoFatura(cartao, doCiclo);
   const resumo = obterValorResumoAtualPorCartao(cartao);
   if (resumo != null) return resumo;
+  const faturas = (state.faturas || []).filter(f => String(f.accountId) === String(cartao.id));
   const fatura = obterFaturaDestaqueDoCartao(faturas);
   return fatura ? obterValorCorretoFatura(cartao, fatura) : null;
 }
 
 function mostrarCartoesEFaturas() {
   const container = document.querySelector("#creditCards");
-
-  const labelCiclo = document.querySelector("#cicloFaturasLabel");
-  if (labelCiclo) {
-    const { inicio, fim } = obterJanelaCicloFaturas();
-    const fmt = d => d.toLocaleDateString("pt-BR", { day: "2-digit", month: "short" }).replace(".", "");
-    labelCiclo.textContent = `Ciclo ${fmt(inicio)} → ${fmt(fim)} · novas faturas a partir do dia 11`;
-  }
 
   if (!container) {
     return;
@@ -8181,7 +8133,7 @@ function mostrarCartoesEFaturas() {
             ) === String(cartao.id)
         );
 
-      const valorResumo = obterFaturaDoCicloAtual(faturas) ? null : obterValorResumoAtualPorCartao(cartao);
+      const valorResumo = obterValorResumoAtualPorCartao(cartao);
 
       const limiteCartao = resumoAtual?.desatualizado === true ? cartao.limite ?? resumoAtual.credit_limit ?? null : resumoAtual?.credit_limit ?? resumoAtual?.creditLimit ?? cartao.limite ?? null;
       const limiteDisponivelCartao = resumoAtual?.desatualizado === true ? cartao.limiteDisponivel ?? resumoAtual.available_credit_limit ?? null : resumoAtual?.available_credit_limit ?? resumoAtual?.availableCreditLimit ?? cartao.limiteDisponivel ?? null;
