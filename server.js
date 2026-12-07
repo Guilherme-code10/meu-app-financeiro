@@ -1779,6 +1779,86 @@ function extrairResumoPierre(dados, idEsperado, cartao) {
   return entradas;
 }
 
+// Fatura que ACABOU DE FECHAR e que o get-bills ainda não devolve.
+// Reproduz a conta do painel do Pierre (conferida em 07/12/2026 com os
+// cartões Inter, Nubank e Itaú): soma as transações da fatura nova e
+// desconta créditos/estornos, sem contar o pagamento da fatura anterior.
+function calcularFaturasRecemFechadas(faturas, transacoes, hojeISO) {
+  const resultado = [];
+  const porConta = new Map();
+  for (const f of faturas) {
+    if (f?.virtual === true || f?.sincronizada === true || !f?.accountId || !f?.billClosingDate || !f?.dueDate) continue;
+    const id = String(f.accountId);
+    if (!porConta.has(id)) porConta.set(id, []);
+    porConta.get(id).push(f);
+  }
+  const somarMes = (iso, n) => {
+    const [a, m, d] = iso.slice(0, 10).split("-").map(Number);
+    const ultimo = new Date(Date.UTC(a, m - 1 + n + 1, 0)).getUTCDate();
+    return new Date(Date.UTC(a, m - 1 + n, Math.min(d, ultimo))).toISOString().slice(0, 10);
+  };
+  for (const [id, lista] of porConta) {
+    lista.sort((a, b) => String(b.billClosingDate).localeCompare(String(a.billClosingDate)));
+    const ultima = lista[0];
+    const fechAnterior = String(ultima.billClosingDate).slice(0, 10);
+    const fechAtual = somarMes(fechAnterior, 1);
+    const vencimento = somarMes(String(ultima.dueDate).slice(0, 10), 1);
+    const mesVenc = vencimento.slice(0, 7);
+    // Só depois do fechamento e enquanto o get-bills não trouxer essa fatura.
+    if (fechAtual > hojeISO) continue;
+    if (lista.some(f => String(f.dueDate).slice(0, 7) === mesVenc)) continue;
+
+    const totaisFechados = new Set(lista.map(f => Math.abs(Number(f.totalAmount) || 0).toFixed(2)));
+    const doCartao = transacoes.filter(t => String(t.account_id || t.accountId) === id && !String(t.bill_due_date || "").trim());
+    const cc = t => t.credit_card_data || t.creditCardData || {};
+    const data = t => String(t.date || "").slice(0, 10);
+    const naJanela = t => data(t) > fechAnterior && data(t) <= fechAtual;
+
+    // billId da fatura nova = o que mais aparece dentro da janela de fechamento
+    const contagem = new Map();
+    for (const t of doCartao) {
+      const b = cc(t).billId || t.bill_id;
+      if (b && naJanela(t)) contagem.set(b, (contagem.get(b) || 0) + 1);
+    }
+    const billNovo = [...contagem.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || null;
+
+    const incluidas = doCartao.filter(t => {
+      const b = cc(t).billId || t.bill_id;
+      if (b) return b === billNovo;
+      const previsao = String(cc(t).billForecastDate || "").slice(0, 7);
+      if (previsao === mesVenc) return true;
+      return (!previsao || previsao < mesVenc) && naJanela(t);
+    });
+    if (!incluidas.length) continue;
+
+    const ehPagamento = t => {
+      const v = Number(t.amount || 0);
+      if (v >= 0) return false;
+      const texto = [t.description, t.original_description, t.category, t.operation_type, t.operationType].join(" ");
+      return /pagamento|pagto|pgto|payment|pag fat/i.test(texto) || totaisFechados.has(Math.abs(v).toFixed(2));
+    };
+    const total = incluidas.filter(t => !ehPagamento(t)).reduce((s, t) => s + Number(t.amount || 0), 0);
+    const valor = Math.round(Math.max(total, 0) * 100) / 100;
+
+    resultado.push({
+      id: "fechada-" + id + "-" + mesVenc,
+      accountId: id,
+      billClosingDate: fechAtual + "T00:00:00.000Z",
+      dueDate: vencimento + "T00:00:00.000Z",
+      totalAmount: String(valor),
+      totalAmountCurrencyCode: "BRL",
+      minimumPaymentAmount: null,
+      status: null,
+      virtual: false,
+      calculadaPierre: true,
+      oficial: false,
+      origem: "transacoes-pierre",
+      transacoesConsideradas: incluidas.length,
+    });
+  }
+  return resultado;
+}
+
 async function consultarFaturas(req, res) {
   try {
     const accountId = req.query.accountId || null;
@@ -2148,6 +2228,26 @@ async function consultarFaturas(req, res) {
         // O snapshot salvo não deve substituir uma fatura recuperada do Pierre.
         faturas.push(faturaSincronizada);
       }
+    }
+
+    // Fatura recém-fechada (entre o fechamento e o get-bills atualizar)
+    try {
+      const hojeISO = new Date().toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" });
+      const inicioTx = new Date(Date.now() - 100 * 86400000).toISOString().slice(0, 10);
+      const fimTx = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+      const respTx = await pierreRequest("get-transactions", { startDate: inicioTx, endDate: fimTx, format: "raw" });
+      const listaTx = Array.isArray(respTx?.data) ? respTx.data : [];
+      for (const nova of calcularFaturasRecemFechadas(faturas, listaTx, hojeISO)) {
+        if (accountId && String(nova.accountId) !== String(accountId)) continue;
+        const i = faturas.findIndex(f => String(f.accountId) === nova.accountId && String(f.dueDate || "").slice(0, 7) === nova.dueDate.slice(0, 7));
+        if (i >= 0) {
+          if (faturas[i].sincronizada === true && faturas[i].oficial !== true) faturas[i] = nova;
+        } else {
+          faturas.push(nova);
+        }
+      }
+    } catch (erroTx) {
+      console.warn("Não foi possível calcular a fatura recém-fechada:", erroTx.message);
     }
 
     // Ajustes manuais por cartão e competência. O valor original do Pierre

@@ -1,0 +1,27 @@
+const test = require("node:test");
+const assert = require("node:assert");
+const fs = require("fs");
+const src = fs.readFileSync(__dirname + "/../server.js", "utf8");
+const ini = src.indexOf("function calcularFaturasRecemFechadas");
+const fim = src.indexOf("async function consultarFaturas");
+const calcularFaturasRecemFechadas = new Function(src.slice(ini, fim) + "; return calcularFaturasRecemFechadas;")();
+
+test("soma a fatura recém-fechada sem o pagamento da anterior", () => {
+  const faturas = [{ accountId: "a", billClosingDate: "2026-11-05T00:00:00Z", dueDate: "2026-11-12T00:00:00Z", totalAmount: "2995.65" }];
+  const tx = [
+    { account_id: "a", amount: 1000, date: "2026-11-10", credit_card_data: { billId: "novo" } },
+    { account_id: "a", amount: 529.17, date: "2026-11-20", credit_card_data: { billId: "novo" } },
+    { account_id: "a", amount: -2995.65, date: "2026-11-12", description: "Pagamento recebido", credit_card_data: { billId: "novo" } },
+    { account_id: "a", amount: -8.48, date: "2026-11-21", description: "Estorno", credit_card_data: { billId: "novo" } },
+    { account_id: "a", amount: 500, date: "2026-10-20", bill_due_date: "2026-11-12", credit_card_data: { billId: "velho" } },
+    { account_id: "a", amount: 32.8, date: "2026-12-06", credit_card_data: { billForecastDate: "2027-01" } },
+  ];
+  const [f] = calcularFaturasRecemFechadas(faturas, tx, "2026-12-07");
+  assert.strictEqual(f.totalAmount, "1520.69");
+  assert.strictEqual(f.dueDate.slice(0, 10), "2026-12-12");
+});
+
+test("antes do fechamento não cria fatura", () => {
+  const faturas = [{ accountId: "a", billClosingDate: "2026-11-05T00:00:00Z", dueDate: "2026-11-12T00:00:00Z", totalAmount: "10" }];
+  assert.strictEqual(calcularFaturasRecemFechadas(faturas, [], "2026-12-04").length, 0);
+});

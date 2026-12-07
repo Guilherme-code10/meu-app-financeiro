@@ -7887,15 +7887,23 @@ function dataVencimentoFatura(fatura) {
   return Number.isNaN(data.getTime()) ? null : data;
 }
 
+// Mês de vencimento das faturas que valem agora: até o dia 10, as que
+// vencem neste mês; a partir do dia 11, as que vencem no mês seguinte.
+function mesVencimentoDoCiclo(referencia = new Date()) {
+  const hoje = referencia.toLocaleDateString("sv-SE",{timeZone:"America/Sao_Paulo"});
+  let [ano, mes, dia] = hoje.split("-").map(Number);
+  if (dia > 10) { mes += 1; if (mes > 12) { mes = 1; ano += 1; } }
+  return ano + "-" + String(mes).padStart(2,"0");
+}
+
 // A fatura bancária atual tem referência própria, independente do ciclo
 // de receitas/despesas (11 a 10). Faturas antigas ficam no histórico.
 function obterFaturaDoCicloAtual(faturas, cartao = null, referencia = new Date()) {
   if (!Array.isArray(faturas) || !faturas.length) return null;
   const id = String(cartao?.id || faturas[0]?.accountId || "");
   const resumo = (state.resumos || []).find(r => String(r.account_id || r.accountId || "") === id && r.desatualizado !== true);
-  const mesHoje = referencia.toLocaleDateString("sv-SE",{timeZone:"America/Sao_Paulo"}).slice(0,7);
+  const mes = mesVencimentoDoCiclo(referencia);
   const venc = String(resumo?.vencimento_referencia || cartao?.vencimento || "").slice(0,10);
-  const mes = /^\d{4}-\d{2}-\d{2}$/.test(venc) && venc.slice(0,7) >= mesHoje ? venc.slice(0,7) : mesHoje;
   const candidatas = faturas.filter(f => f.virtual !== true && f.totalAmount != null && f.totalAmount !== "" && Number.isFinite(Number(f.totalAmount)) && String(f.dueDate || "").slice(0,7) === mes);
   candidatas.sort((a,b) => Number(b.sincronizada !== true || b.oficial === true) - Number(a.sincronizada !== true || a.oficial === true) || Number(String(b.dueDate).slice(0,10) === venc) - Number(String(a.dueDate).slice(0,10) === venc));
   return candidatas[0] || null;
@@ -7909,7 +7917,8 @@ function fonteFaturaAtual(cartao, faturas = (state.faturas || []).filter(f => St
   const fatura = obterFaturaDoCicloAtual(faturas,cartao);
   const resumo = (state.resumos || []).find(r => String(r.account_id || r.accountId || "") === String(cartao.id) && r.desatualizado !== true);
   const valorResumo = obterValorResumoAtualPorCartao(cartao);
-  if (valorResumo != null && resumo?.tipo_valor === "FATURA_OFICIAL") return {fatura:null,resumo,valor:valorResumo};
+  const mesResumo = String(resumo?.dueDate || resumo?.vencimento_referencia || "").slice(0,7);
+  if (valorResumo != null && resumo?.tipo_valor === "FATURA_OFICIAL" && (!fatura || mesResumo === String(fatura.dueDate || "").slice(0,7))) return {fatura:null,resumo,valor:valorResumo};
   if (fatura && (fatura.sincronizada !== true || fatura.oficial === true)) return {fatura,resumo:null,valor:obterValorCorretoFatura(cartao,fatura)};
   if (valorResumo != null) return {fatura:null,resumo,valor:valorResumo};
   if (fatura) return {fatura,resumo:null,valor:obterValorCorretoFatura(cartao,fatura)};
@@ -8239,7 +8248,7 @@ function mostrarCartoesEFaturas() {
                   valorResumo != null
                     ? resumoAtual?.ajusteManual === true ? "Valor manual informado" : resumoAtual?.tipo_valor === "FATURA_OFICIAL" ? "Fatura atual oficial (Pierre)" : "Fatura estimada (Pierre)"
                     : faturaAtual
-                      ? obterNomeMesFatura(faturaAtual) + (faturaAtual.sincronizada ? " · fatura sincronizada" : " · banco")
+                      ? obterNomeMesFatura(faturaAtual) + (faturaAtual.calculadaPierre ? " · fechada (Pierre)" : faturaAtual.sincronizada ? " · fatura sincronizada" : " · banco")
                       : "Fatura atual indisponível na integração"
                 }
               </div>
@@ -8251,7 +8260,7 @@ function mostrarCartoesEFaturas() {
                       ${
                         faturaAtual.sincronizada
                           ? "🟡 Fatura sincronizada anteriormente"
-                          : "Fatura recuperada do banco"
+                          : faturaAtual.calculadaPierre ? "Fatura fechada, calculada pelas transações do Pierre" : "Fatura recuperada do banco"
                       }
                       · Vence em
                       ${dataBR(faturaAtual.dueDate)}
