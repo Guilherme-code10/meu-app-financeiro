@@ -1691,6 +1691,35 @@ async function listarFechamentosPierre() {
   return promessa;
 }
 
+// O ciclo financeiro do dashboard não determina o vencimento bancário.
+// Quando o banco ainda não informou o vencimento, projetar apenas a DATA
+// usando a última fatura real; nunca projetar o valor.
+function janelaFaturaPierre(cartao, faturas, diaFechamento, hoje) {
+  const iso = v => /^\d{4}-\d{2}-\d{2}$/.test(String(v || "").slice(0,10)) ? String(v).slice(0,10) : "";
+  const mes = hoje.slice(0,7);
+  const id = String(cartao.id || cartao.accountId || "");
+  const reais = faturas.filter(f => String(f.accountId) === id && f.virtual !== true && iso(f.dueDate)).sort((a,b)=>iso(b.dueDate).localeCompare(iso(a.dueDate)));
+  const ultimo = reais.find(f => iso(f.dueDate) < mes+"-01");
+  const noMes = reais.find(f => iso(f.dueDate).slice(0,7) === mes);
+  const explicito = iso(cartao.creditData?.balanceDueDate || cartao.balanceDueDate || cartao.creditData?.dueDate);
+  const dataMes = (base, delta, dia) => {
+    const [y,m] = base.split("-").map(Number);
+    const d = new Date(Date.UTC(y,m-1+delta,1));
+    const max = new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,0)).getUTCDate();
+    d.setUTCDate(Math.min(dia,max));
+    return d.toISOString().slice(0,10);
+  };
+  const vencimento = explicito && explicito.slice(0,7) >= mes ? explicito :
+    noMes ? iso(noMes.dueDate) :
+    ultimo ? dataMes(mes,0,Number(iso(ultimo.dueDate).slice(8,10))) : "";
+  if (!vencimento || !Number.isInteger(diaFechamento) || diaFechamento<1 || diaFechamento>31) return {vencimento};
+  const mesVenc = vencimento.slice(0,7);
+  let fim = dataMes(mesVenc,0,diaFechamento);
+  if (fim >= vencimento) fim = dataMes(mesVenc,-1,diaFechamento);
+  const inicio = dataMes(fim.slice(0,7),-1,diaFechamento);
+  return {vencimento,inicio,fim,vencimentoEstimado: vencimento !== explicito && !noMes};
+}
+
 async function consultarFaturas(req, res) {
   try {
     const accountId = req.query.accountId || null;
@@ -1724,6 +1753,8 @@ async function consultarFaturas(req, res) {
 
     const resumoPorConta = new Map();
     const mesFaturaAtualPorConta = new Map();
+    const janelasPorConta = new Map();
+    const hojeBancario = new Date().toLocaleDateString("sv-SE",{timeZone:"America/Sao_Paulo"});
     function incorporarResumos(dados, idEsperado = null, cartao = null) {
       // A consulta geral pode retornar lista; a individual retorna objeto.
       // Percorrer somente estruturas de resposta e aceitar valores explícitos.
@@ -1796,7 +1827,7 @@ async function consultarFaturas(req, res) {
           transactionsInfo: String(dados.transactionsInfo || ""),
           recommendations: String(dados.recommendations || ""),
           consultado_em: String(dados.timestamp || new Date().toISOString()),
-          tipo_valor: "ESTIMATIVA_FATURA_ABERTA",
+          tipo_valor: resumo.isOfficialBillAmount === true ? "FATURA_OFICIAL" : "ESTIMATIVA_FATURA_ABERTA",
         });
       }
     }
@@ -1874,6 +1905,9 @@ async function consultarFaturas(req, res) {
         const { dia } = diaDoCartao(c);
         const params = { accountId: String(c.id || c.accountId) };
         if (dia) params.closingDay = dia;
+        const janela = janelaFaturaPierre(c, faturas, dia, hojeBancario);
+        janelasPorConta.set(params.accountId, janela);
+        if (janela.vencimento) mesFaturaAtualPorConta.set(params.accountId, janela.vencimento.slice(0,7));
         return pierreRequest("get-bill-summary", params);
       }));
 
@@ -1892,6 +1926,40 @@ async function consultarFaturas(req, res) {
           }
         }
       });
+
+      // Se o resumo automático já avançou para o ciclo seguinte, solicitar
+      // explicitamente o período que termina no fechamento da fatura a vencer.
+      // startDate/endDate são parâmetros da API get-bill-summary.
+      await Promise.allSettled(cartoes.map(async c => {
+        const id = String(c.id || c.accountId);
+        const janela = janelasPorConta.get(id);
+        const atual = resumoPorConta.get(id);
+        if (!janela?.vencimento || !janela?.inicio || !janela?.fim) return;
+        const fimAtual = String(atual?.period_end || atual?.periodEnd || "").slice(0,10);
+        const vencAtual = String(atual?.dueDate || atual?.balanceDueDate || atual?.due_date || "").slice(0,10);
+        if (!(fimAtual > janela.vencimento || (vencAtual && vencAtual > janela.vencimento))) return;
+        // Não publicar estimativa sabidamente de outro ciclo se a consulta falhar.
+        resumoPorConta.delete(id);
+        try {
+          const dados = await pierreRequest("get-bill-summary", {
+            accountId:id, startDate:janela.inicio+"T00:00:00-03:00", endDate:janela.fim+"T23:59:59-03:00",
+          });
+          incorporarResumos(dados,id,c);
+          const corrigido = resumoPorConta.get(id);
+          if (corrigido) {
+            const fim = String(corrigido.period_end || corrigido.periodEnd || "").slice(0,10);
+            if (fim && fim > janela.vencimento) resumoPorConta.delete(id);
+            else {
+              corrigido.period_start = corrigido.period_start || janela.inicio;
+              corrigido.period_end = corrigido.period_end || janela.fim;
+              corrigido.origem_fechamento = "período específico da fatura";
+              corrigido.closing_day = diaDoCartao(c).dia;
+            }
+          }
+        } catch (erro) {
+          console.warn("Resumo do ciclo de vencimento indisponível:",erro.message);
+        }
+      }));
 
       // Último recurso: consulta geral para algum cartão que ficou sem valor
       const semResumo = cartoes.filter((c) => !resumoPorConta.has(String(c.id || c.accountId)));
@@ -1918,8 +1986,21 @@ async function consultarFaturas(req, res) {
       console.warn("Consulta das faturas abertas indisponível:", erroContas.message);
       avisosFaturas.push("Não foi possível consultar as faturas abertas no Pierre agora.");
     }
-    if (resumoPorConta.size) {
-      avisosFaturas.push("Faturas em aberto são estimativas do Pierre, sujeitas ao atraso do Open Finance.");
+    for (const [id,resumo] of resumoPorConta) {
+      const janela = janelasPorConta.get(id);
+      const venc = janela?.vencimento || "";
+      const fim = String(resumo.period_end || resumo.periodEnd || "").slice(0,10);
+      const informado = String(resumo.dueDate || resumo.balanceDueDate || resumo.due_date || "").slice(0,10);
+      if (venc && ((fim && fim > venc) || (informado && informado > venc))) {
+        resumoPorConta.delete(id);
+        avisosFaturas.push("Resumo de outro ciclo descartado; confirme o vencimento no banco.");
+        continue;
+      }
+      resumo.vencimento_referencia = informado || venc || null;
+      resumo.vencimento_estimado = !informado && janela?.vencimentoEstimado === true;
+    }
+    if ([...resumoPorConta.values()].some(r=>r.tipo_valor !== "FATURA_OFICIAL")) {
+      avisosFaturas.push("Faturas estimadas pelo Pierre podem sofrer atraso do Open Finance.");
     }
 
     const resumos = [...resumoPorConta.values()];
@@ -2062,8 +2143,8 @@ async function consultarFaturas(req, res) {
           mesSeguinte = String(anoSeguinte) + "-" + String(mesSeguinteNumero).padStart(2, "0");
         }
         const mesResumo =
+          String(resumo.vencimento_referencia || resumo.dueDate || resumo.balanceDueDate || "").substring(0, 7) ||
           mesFaturaAtualPorConta.get(id) ||
-          String(resumo.dueDate || resumo.balanceDueDate || "").substring(0, 7) ||
           (proximaFatura ? proximaFatura.substring(0, 7) : "") ||
           mesSeguinte;
         const ajuste = ajustesPorChave.get(id + ":" + mesResumo);
@@ -2073,9 +2154,10 @@ async function consultarFaturas(req, res) {
           resumo.approx_current_bill_amount ??
           resumo.approxCurrentBillAmount ??
           null;
-        resumo.approx_current_bill_amount = Number(ajuste.valor) || 0;
-        resumo.ajusteManual = true;
+        // Manter a anotação manual auditável; uma fonte oficial nova prevalece.
         resumo.valorAjusteManual = Number(ajuste.valor) || 0;
+        resumo.ajusteManual = resumo.tipo_valor !== "FATURA_OFICIAL";
+        if (resumo.ajusteManual) resumo.approx_current_bill_amount = resumo.valorAjusteManual;
       }
 
       for (const fatura of faturas) {
@@ -2085,10 +2167,10 @@ async function consultarFaturas(req, res) {
         if (!ajuste) continue;
 
         fatura.valorOriginalPierre = fatura.totalAmount ?? fatura.valor ?? null;
-        fatura.totalAmount = String(Number(ajuste.valor) || 0);
-        fatura.totalAmountCurrencyCode = fatura.totalAmountCurrencyCode || "BRL";
-        fatura.ajusteManual = true;
         fatura.valorAjusteManual = Number(ajuste.valor) || 0;
+        fatura.ajusteManual = fatura.sincronizada === true && fatura.oficial !== true;
+        if (fatura.ajusteManual) fatura.totalAmount = String(fatura.valorAjusteManual);
+        fatura.totalAmountCurrencyCode = fatura.totalAmountCurrencyCode || "BRL";
       }
     }
 
