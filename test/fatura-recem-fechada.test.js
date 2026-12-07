@@ -21,7 +21,11 @@ test("soma a fatura recém-fechada sem o pagamento da anterior", () => {
   assert.strictEqual(f.dueDate.slice(0, 10), "2026-12-12");
 });
 
-test("antes do fechamento não cria fatura", () => {
-  const faturas = [{ accountId: "a", billClosingDate: "2026-11-05T00:00:00Z", dueDate: "2026-11-12T00:00:00Z", totalAmount: "10" }];
-  assert.strictEqual(calcularFaturasRecemFechadas(faturas, [], "2026-12-04").length, 0);
+test("antes do fechamento: fatura aberta, R$ 0,00 sem compras", () => {
+  const faturas = [{ accountId: "a", billClosingDate: "2026-11-08T00:00:00Z", dueDate: "2026-11-13T00:00:00Z", totalAmount: "133.52" }];
+  const tx = [{ account_id: "a", amount: -133.52, date: "2026-11-13", description: "Pagamento", credit_card_data: { billId: "x" } }];
+  const [f] = calcularFaturasRecemFechadas(faturas, tx, "2026-12-07");
+  assert.strictEqual(f.aberta, true);
+  assert.strictEqual(f.totalAmount, "0");
+  assert.strictEqual(f.dueDate.slice(0, 10), "2026-12-13");
 });

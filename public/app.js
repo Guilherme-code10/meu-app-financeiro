@@ -8248,7 +8248,7 @@ function mostrarCartoesEFaturas() {
                   valorResumo != null
                     ? resumoAtual?.ajusteManual === true ? "Valor manual informado" : resumoAtual?.tipo_valor === "FATURA_OFICIAL" ? "Fatura atual oficial (Pierre)" : "Fatura estimada (Pierre)"
                     : faturaAtual
-                      ? obterNomeMesFatura(faturaAtual) + (faturaAtual.calculadaPierre ? " · fechada (Pierre)" : faturaAtual.sincronizada ? " · fatura sincronizada" : " · banco")
+                      ? obterNomeMesFatura(faturaAtual) + (faturaAtual.calculadaPierre ? (faturaAtual.aberta ? " · aberta (Pierre)" : " · fechada (Pierre)") : faturaAtual.sincronizada ? " · fatura sincronizada" : " · banco")
                       : "Fatura atual indisponível na integração"
                 }
               </div>
@@ -8260,7 +8260,7 @@ function mostrarCartoesEFaturas() {
                       ${
                         faturaAtual.sincronizada
                           ? "🟡 Fatura sincronizada anteriormente"
-                          : faturaAtual.calculadaPierre ? "Fatura fechada, calculada pelas transações do Pierre" : "Fatura recuperada do banco"
+                          : faturaAtual.calculadaPierre ? (faturaAtual.aberta ? "Fatura aberta, calculada pelas transações do Pierre" : "Fatura fechada, calculada pelas transações do Pierre") : "Fatura recuperada do banco"
                       }
                       · Vence em
                       ${dataBR(faturaAtual.dueDate)}

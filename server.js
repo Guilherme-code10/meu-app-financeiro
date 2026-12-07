@@ -1804,8 +1804,9 @@ function calcularFaturasRecemFechadas(faturas, transacoes, hojeISO) {
     const fechAtual = somarMes(fechAnterior, 1);
     const vencimento = somarMes(String(ultima.dueDate).slice(0, 10), 1);
     const mesVenc = vencimento.slice(0, 7);
-    // Só depois do fechamento e enquanto o get-bills não trouxer essa fatura.
-    if (fechAtual > hojeISO) continue;
+    // Enquanto o get-bills não trouxer essa fatura. Antes do fechamento ela
+    // ainda está aberta (pode ser R$ 0,00 se não houve compras).
+    const aberta = fechAtual > hojeISO;
     if (lista.some(f => String(f.dueDate).slice(0, 7) === mesVenc)) continue;
 
     const totaisFechados = new Set(lista.map(f => Math.abs(Number(f.totalAmount) || 0).toFixed(2)));
@@ -1829,7 +1830,6 @@ function calcularFaturasRecemFechadas(faturas, transacoes, hojeISO) {
       if (previsao === mesVenc) return true;
       return (!previsao || previsao < mesVenc) && naJanela(t);
     });
-    if (!incluidas.length) continue;
 
     const ehPagamento = t => {
       const v = Number(t.amount || 0);
@@ -1851,6 +1851,7 @@ function calcularFaturasRecemFechadas(faturas, transacoes, hojeISO) {
       status: null,
       virtual: false,
       calculadaPierre: true,
+      aberta,
       oficial: false,
       origem: "transacoes-pierre",
       transacoesConsideradas: incluidas.length,
