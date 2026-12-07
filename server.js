@@ -1565,6 +1565,40 @@ app.post("/api/cartoes/diagnostico", exigirAdmin, async (req, res) => {
             parcelasPorMesDeVencimento: porVenc,
           };
         })(),
+        // Agrupamentos para descobrir como o Pierre monta a fatura atual
+        porFatura: (() => {
+          const grupos = {};
+          for (const t of txConta) {
+            const cc = t.credit_card_data || t.creditCardData || {};
+            const chaves = {
+              previsao: cc.billForecastDate || null,
+              billId: cc.billId || t.bill_id || null,
+              venc: String(t.bill_due_date || "").slice(0, 10) || null,
+              parcela: String(t.installment_due_date || "").slice(0, 7) || null,
+            };
+            for (const [tipo, valor] of Object.entries(chaves)) {
+              const k = tipo + ":" + (valor || "-");
+              const g = (grupos[k] ||= { n: 0, pos: 0, neg: 0, pend: 0 });
+              const a = Number(t.amount || 0);
+              g.n += 1;
+              if (a >= 0) g.pos = Math.round((g.pos + a) * 100) / 100;
+              else g.neg = Math.round((g.neg + a) * 100) / 100;
+              if (String(t.status || "").toUpperCase() === "PENDING") g.pend += 1;
+            }
+          }
+          return grupos;
+        })(),
+        porJanelaFechamento: (() => {
+          const dia = Number((faturasConta[0]?.fechamento || "").slice(8, 10));
+          if (!dia) return null;
+          const ini = faturasConta[0].fechamento;
+          const fimD = new Date(ini + "T12:00:00Z");
+          fimD.setUTCMonth(fimD.getUTCMonth() + 1);
+          const fimS = fimD.toISOString().slice(0, 10);
+          const dentro = txConta.filter((t) => { const d = String(t.date || "").slice(0, 10); return d > ini && d <= fimS; });
+          const pos = dentro.filter((t) => Number(t.amount) > 0), neg = dentro.filter((t) => Number(t.amount) < 0);
+          return { de: ini, ate: fimS, pos: soma(pos), neg: soma(neg), n: dentro.length };
+        })(),
         exemploCampos: txConta[0] ? Object.keys(txConta[0]).slice(0, 40) : [],
         exemploCartao: txConta[0] ? (txConta[0].credit_card_data || txConta[0].creditCardData || null) : null,
         mostradoNoApp: mostrados.find((m) => String(m.id) === String(c.id)) || null,
