@@ -1035,3 +1035,46 @@ body.v4 ::-webkit-scrollbar-thumb:hover { background-color: rgba(139, 92, 246, .
 @media (prefers-reduced-motion: reduce) {
   body.v4 * { transition: none !important; }
 }
+
+/* =========================================================
+   DASHBOARD ORGANIZADO — linhas fixas (dez/2026)
+   1: Saldo | Patrimônio
+   2: Entradas | Saídas | Resultado | Transferências
+   3: Rendimentos | Caixinhas | Investimentos | Invest. totais
+   4: Bancos internacionais | Contas fixas | Pagas | Pendentes
+   ========================================================= */
+body.v4 #dashboard .cards {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-auto-flow: row;
+  align-items: stretch;
+}
+body.v4 #dashboard .card { grid-row: auto; grid-column: auto; }
+
+body.v4 .card:has(#totalBalance)               { order: 1;  grid-column: span 2; grid-row: auto; padding: 22px 24px; justify-content: flex-start; }
+body.v4 .card:has(#v3NetWorth)                 { order: 2;  grid-column: span 2; padding: 22px 24px; }
+body.v4 .card:has(#totalIncome)                { order: 3; }
+body.v4 .card:has(#totalExpense)               { order: 4; }
+body.v4 .card:has(#realNetTotal)               { order: 5; }
+body.v4 .card:has(#internalMovementTotal)      { order: 6; }
+body.v4 .card:has(#totalRendimentos)           { order: 7; }
+body.v4 .card:has(#totalCaixinhas)             { order: 8; }
+body.v4 .card:has(#v3DashboardInvestments)     { order: 9; }
+body.v4 .card:has(#v3DashboardInvestmentTotals){ order: 10; }
+body.v4 .card:has(#v3DashboardUsd)             { order: 11; }
+body.v4 .card:has(#fixedTotal)                 { order: 12; }
+body.v4 .card:has(#fixedPaid)                  { order: 13; }
+body.v4 .card:has(#fixedPending)               { order: 14; }
+
+/* Saldo e patrimônio com a mesma altura e tamanho de número */
+body.v4 .card:has(#totalBalance) strong,
+body.v4 .card:has(#v3NetWorth) strong { font-size: clamp(30px, 3vw, 42px); margin: 12px 0 8px; letter-spacing: -.03em; }
+body.v4 .card:has(#v3NetWorth) span { font-size: 14px; color: #c4b5fd; }
+
+@media (max-width: 1050px) {
+  body.v4 #dashboard .cards { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+}
+@media (max-width: 560px) {
+  body.v4 #dashboard .cards { grid-template-columns: 1fr !important; }
+  body.v4 .card:has(#totalBalance),
+  body.v4 .card:has(#v3NetWorth) { grid-column: auto; }
+}
