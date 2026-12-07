@@ -814,6 +814,7 @@ function alterarMesDashboard(delta) {
   deslocamentoMesDashboard += delta;
 
   atualizarDashboard();
+  if (typeof mostrarCartoesEFaturas === "function") mostrarCartoesEFaturas();
 }
 
 
@@ -821,6 +822,7 @@ function voltarMesAtualDashboard() {
   deslocamentoMesDashboard = 0;
 
   atualizarDashboard();
+  if (typeof mostrarCartoesEFaturas === "function") mostrarCartoesEFaturas();
 }
 
 
@@ -7892,7 +7894,11 @@ function dataVencimentoFatura(fatura) {
 function mesVencimentoDoCiclo(referencia = new Date()) {
   const hoje = referencia.toLocaleDateString("sv-SE",{timeZone:"America/Sao_Paulo"});
   let [ano, mes, dia] = hoje.split("-").map(Number);
-  if (dia > 10) { mes += 1; if (mes > 12) { mes = 1; ano += 1; } }
+  if (dia > 10) mes += 1;
+  // Setas de mês do topo (‹ ›) também valem para os cartões
+  mes += typeof deslocamentoMesDashboard === "number" ? deslocamentoMesDashboard : 0;
+  while (mes > 12) { mes -= 12; ano += 1; }
+  while (mes < 1) { mes += 12; ano -= 1; }
   return ano + "-" + String(mes).padStart(2,"0");
 }
 
@@ -7920,7 +7926,7 @@ function fonteFaturaAtual(cartao, faturas = (state.faturas || []).filter(f => St
   const mesResumo = String(resumo?.dueDate || resumo?.vencimento_referencia || "").slice(0,7);
   if (valorResumo != null && resumo?.tipo_valor === "FATURA_OFICIAL" && (!fatura || mesResumo === String(fatura.dueDate || "").slice(0,7))) return {fatura:null,resumo,valor:valorResumo};
   if (fatura && (fatura.sincronizada !== true || fatura.oficial === true)) return {fatura,resumo:null,valor:obterValorCorretoFatura(cartao,fatura)};
-  if (valorResumo != null) return {fatura:null,resumo,valor:valorResumo};
+  if (valorResumo != null && deslocamentoMesDashboard === 0) return {fatura:null,resumo,valor:valorResumo};
   if (fatura) return {fatura,resumo:null,valor:obterValorCorretoFatura(cartao,fatura)};
   return {fatura:null,resumo:null,valor:null};
 }
