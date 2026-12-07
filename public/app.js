@@ -8266,7 +8266,7 @@ function mostrarCartoesEFaturas() {
                       ${
                         faturaAtual.sincronizada
                           ? "🟡 Fatura sincronizada anteriormente"
-                          : faturaAtual.calculadaPierre ? (faturaAtual.aberta ? "Fatura aberta, calculada pelas transações do Pierre" : "Fatura fechada, calculada pelas transações do Pierre") : "Fatura recuperada do banco"
+                          : faturaAtual.calculadaPierre ? (faturaAtual.aberta ? "Fatura aberta, calculada pelas transações do Pierre" : "Fatura fechada, calculada pelas transações do Pierre") + (Number(faturaAtual.parcelasPrevistas) > 0 ? " · inclui " + dinheiro(Number(faturaAtual.parcelasPrevistas)) + " de parcelas previstas" : "") : "Fatura recuperada do banco"
                       }
                       · Vence em
                       ${dataBR(faturaAtual.dueDate)}

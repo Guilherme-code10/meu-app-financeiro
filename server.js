@@ -1837,7 +1837,40 @@ function calcularFaturasRecemFechadas(faturas, transacoes, hojeISO) {
       const texto = [t.description, t.original_description, t.category, t.operation_type, t.operationType].join(" ");
       return /pagamento|pagto|pgto|payment|pag fat/i.test(texto) || totaisFechados.has(Math.abs(v).toFixed(2));
     };
-    const total = incluidas.filter(t => !ehPagamento(t)).reduce((s, t) => s + Number(t.amount || 0), 0);
+    let total = incluidas.filter(t => !ehPagamento(t)).reduce((s, t) => s + Number(t.amount || 0), 0);
+
+    // Parcelas que continuam: compra parcelada na fatura anterior (ex.: 3/10)
+    // cuja próxima parcela (4/10) o banco ainda não mandou.
+    const parcelaInfo = t => {
+      const c = cc(t);
+      let n = Number(c.installmentNumber), de = Number(c.totalInstallments);
+      if (!(n >= 1 && de > 1)) {
+        const m = String(t.description || "").match(/(\d{1,2})\s*(?:\/|de)\s*(\d{1,2})/i);
+        if (m) { n = Number(m[1]); de = Number(m[2]); }
+      }
+      return n >= 1 && de > n - 1 && de > 1 ? { n, de } : null;
+    };
+    const baseDesc = t => String(t.description || t.original_description || "")
+      .toLowerCase().replace(/(\d{1,2})\s*(?:\/|de)\s*(\d{1,2})/gi, "").replace(/parcela/gi, "").replace(/\s+/g, " ").trim();
+    const jaTem = new Set(incluidas.map(t => { const p = parcelaInfo(t); return p ? baseDesc(t) + "#" + p.n : null; }).filter(Boolean));
+    const vencAnterior = String(ultima.dueDate).slice(0, 10);
+    const billAnterior = ultima.id ? String(ultima.id) : null;
+    const daAnterior = transacoes.filter(t => {
+      if (String(t.account_id || t.accountId) !== id || Number(t.amount || 0) <= 0) return false;
+      const b = cc(t).billId || t.bill_id;
+      return String(t.bill_due_date || "").slice(0, 10) === vencAnterior || (billAnterior && b === billAnterior);
+    });
+    let previstas = 0;
+    // Só na fatura ainda aberta: depois do fechamento o banco já manda as parcelas.
+    for (const t of (aberta ? daAnterior : [])) {
+      const p = parcelaInfo(t);
+      if (!p || p.n >= p.de) continue;
+      const chave = baseDesc(t) + "#" + (p.n + 1);
+      if (jaTem.has(chave)) continue;
+      jaTem.add(chave);
+      previstas += Number(t.amount || 0);
+    }
+    total += previstas;
     const valor = Math.round(Math.max(total, 0) * 100) / 100;
 
     resultado.push({
@@ -1855,6 +1888,7 @@ function calcularFaturasRecemFechadas(faturas, transacoes, hojeISO) {
       oficial: false,
       origem: "transacoes-pierre",
       transacoesConsideradas: incluidas.length,
+      parcelasPrevistas: Math.round(previstas * 100) / 100,
     });
   }
   return resultado;
