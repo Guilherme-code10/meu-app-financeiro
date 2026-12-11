@@ -5794,6 +5794,11 @@ function limparPlano(dados) {
       t: texto(i?.t, 200),
       p: texto(i?.p, 300),
     })),
+    logs: lista(dados?.logs).map((l) => ({
+      id: texto(l?.id, 40),
+      d: texto(l?.d, 10),
+      t: texto(l?.t, 1000),
+    })),
   };
 }
 

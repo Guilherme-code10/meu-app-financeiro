@@ -361,6 +361,7 @@ body.v4 #plano form.v4p-form button { min-height: 42px; border-radius: 10px; fon
 body.v4 #plano .v4p-idea { padding: 12px 0; border-bottom: 1px solid var(--v4-line); }
 body.v4 #plano .v4p-idea:last-of-type { border-bottom: 0; }
 body.v4 #plano .v4p-idea b { display: block; color: var(--text); font-size: 14.5px; line-height: 1.35; }
+body.v4 #plano .v4p-diario, body.v4 #plano .v4p-status { margin-bottom: 18px; }
 body.v4 #plano .v4p-idea p { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
 
 @media (max-width: 1050px) {

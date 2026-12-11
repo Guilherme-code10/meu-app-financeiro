@@ -154,6 +154,11 @@
     ["Central: módulo de clientes e projetos", 3, "Central", "Claude", ""],
     ["Central: orçamento vira cliente, pagamento vira receita", 3, "Central", "Claude", "Liga portfólio + financeiro"],
     ["Central: tarefas do dia a dia", 3, "Central", "Claude", ""],
+    ["Val Modas: entregar o site", 2, "Empresa", "Juntos", "Primeira cliente: 30 dias grátis, depois R$ 800 + R$ 80/mês"],
+    ["Val Modas: mandar o contrato (com reajuste da mensalidade)", 2, "Burocracia", "Juntos", ""],
+    ["Prospectar cidades do interior/médias pelo WhatsApp", 2, "Empresa", "Você", "Fora da Grande SP tem menos concorrência"],
+    ["Conseguir as primeiras avaliações no 99Freelas/Workana", 2, "Empresa", "Você", "Serviços simples e baratos no começo"],
+    ["Tráfego pago: testar no Instagram de cílios da Rafa", 2, "Empresa", "Juntos", "Ela grava os Reels, você monta os anúncios"],
   ].map((r, i) => ({ id: "b" + i, t: r[0], f: r[1], a: r[2], q: r[3], o: r[4] }));
 
   const IDEIAS = [
@@ -167,8 +172,24 @@
     ["No futuro: vender a central para outros autônomos", "Vira produto, não só serviço"],
   ].map((r, i) => ({ id: "i" + i, t: r[0], p: r[1] }));
 
+  // Retrato de como as coisas estão (atualizar aqui quando mudar)
+  const SITUACAO_DATA = "11/12/2026";
+  const SITUACAO = [
+    ["Sites para pequenos negócios", "Em andamento", "1ª cliente fechada (Val Modas), esperando ela responder. Prospecção pelo WhatsApp e perfis no 99Freelas e Workana."],
+    ["Links de afiliado (Achadinhos)", "Rodando", "Grupo de WhatsApp com robô (Shopee + Mercado Livre), TikTok e Instagram. Meta: 1000 seguidores no TikTok."],
+    ["Marketing com a Rafa", "Começando", "Ela cuida das redes, você faz site e tráfego. Teste de anúncios no Instagram de cílios."],
+  ];
+  const MENSAGENS = [
+    ["1. Primeiro contato", "Mandar só um \"oi\"."],
+    ["2. Se vier mensagem automática", "Mandar a apresentação logo depois dela. Sem isso a conversa morre."],
+    ["3. Apresentação", "Vender o site como algo que facilita o dia a dia da loja, não só vitrine. Levar o link do portfólio."],
+    ["4. Falar com o dono", "Pedir o contato do responsável se quem responder não decidir."],
+    ["5. Follow-up", "Sem resposta? Mandar um lembrete depois."],
+    ["Fechamento", "Contrato com período de teste; mensalidade com reajuste previsto."],
+  ];
+
   const CHAVE_LOCAL = "meuFinanceiroPlano";
-  let st = { done: {}, tasks: [], ideas: [] };
+  let st = { done: {}, tasks: [], ideas: [], logs: [] };
   let filtro = "Todos";
   let modo = "local"; // "nuvem" quando o Supabase responder
   let carregado = false;
@@ -193,6 +214,7 @@
     done: s && typeof s.done === "object" ? s.done : {},
     tasks: Array.isArray(s?.tasks) ? s.tasks : [],
     ideas: Array.isArray(s?.ideas) ? s.ideas : [],
+    logs: Array.isArray(s?.logs) ? s.logs : [],
   });
 
   async function carregarPlano() {
@@ -251,6 +273,26 @@
         <div class="v4p-route"><svg id="v4pRoute" role="img" aria-label="Rota com as quatro fases do plano"></svg></div>
       </div>
 
+      <div class="v4p-cols v4p-status">
+        <article class="panel">
+          <div class="panel-head"><div><h2>Como estamos agora</h2><p>Atualizado em ${SITUACAO_DATA}</p></div></div>
+          ${SITUACAO.map((x) => `<div class="v4p-idea"><b>${esc(x[0])} <span class="v4p-tag">${esc(x[1])}</span></b><p>${esc(x[2])}</p></div>`).join("")}
+        </article>
+        <article class="panel">
+          <div class="panel-head"><div><h2>Mensagens de prospecção</h2><p>Como abordar as lojas pelo WhatsApp.</p></div></div>
+          ${MENSAGENS.map((x) => `<div class="v4p-idea"><b>${esc(x[0])}</b><p>${esc(x[1])}</p></div>`).join("")}
+        </article>
+      </div>
+
+      <article class="panel v4p-diario">
+        <div class="panel-head"><div><h2>Diário</h2><p>Anote o que aconteceu para ir documentando.</p></div></div>
+        <form class="v4p-form" id="v4pNovoLog">
+          <input type="text" id="v4pLogTexto" placeholder="Ex.: Val Modas respondeu, mandar contrato" required aria-label="Nova anotação" maxlength="1000">
+          <button type="submit" class="primary">Anotar</button>
+        </form>
+        <div id="v4pLogs"></div>
+      </article>
+
       <div class="v4p-chips" id="v4pChips"></div>
 
       <div class="v4p-cols">
@@ -306,6 +348,12 @@
         desenharTarefas();
         desenharRota();
       }
+      const delL = e.target.closest("[data-del-log]");
+      if (delL) {
+        st.logs = st.logs.filter((l) => l.id !== delL.dataset.delLog);
+        salvar();
+        desenharLogs();
+      }
       const delI = e.target.closest("[data-del-ideia]");
       if (delI) {
         st.ideas = st.ideas.filter((i) => i.id !== delI.dataset.delIdeia);
@@ -340,6 +388,17 @@
       pq.value = "";
       salvar();
       desenharIdeias();
+    });
+
+    sec.querySelector("#v4pNovoLog").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const campo = sec.querySelector("#v4pLogTexto");
+      const hoje = new Date();
+      const d = `${String(hoje.getDate()).padStart(2, "0")}/${String(hoje.getMonth() + 1).padStart(2, "0")}/${hoje.getFullYear()}`;
+      st.logs.unshift({ id: "l" + Date.now(), d, t: campo.value.trim() });
+      campo.value = "";
+      salvar();
+      desenharLogs();
     });
 
     new ResizeObserver(() => desenharRota()).observe(sec.querySelector("#v4pRoute"));
@@ -401,6 +460,16 @@
       .join("");
   }
 
+  function desenharLogs() {
+    const el = document.querySelector("#v4pLogs");
+    if (!el) return;
+    el.innerHTML = st.logs.length
+      ? st.logs
+          .map((l) => `<div class="v4p-idea"><b>${esc(l.d)}</b><p>${esc(l.t)}</p><button type="button" class="v4p-del" data-del-log="${esc(l.id)}">remover</button></div>`)
+          .join("")
+      : '<p class="v4p-sub">Nenhuma anotação ainda.</p>';
+  }
+
   function desenharRota() {
     const s = document.querySelector("#v4pRoute");
     if (!s) return;
@@ -451,6 +520,7 @@
     desenharChips();
     desenharTarefas();
     desenharIdeias();
+    desenharLogs();
     desenharRota();
     atualizarAviso(
       modo === "nuvem"
