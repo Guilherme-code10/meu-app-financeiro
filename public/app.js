@@ -4814,11 +4814,7 @@ async function carregarHistoricosCaixinhasDashboard() {
 
 
 function obterResumoCaixinhasNoDeslocamento(deslocamento) {
-  const hoje = new Date();
-  const inicio = new Date(hoje.getFullYear(), hoje.getMonth() + deslocamento, 1);
-  const anoReferencia = inicio.getFullYear();
-  const mesReferencia = inicio.getMonth();
-  const fim = new Date(anoReferencia, mesReferencia + 1, 1);
+  const ciclo = executarNoMesDashboard(deslocamento, obterCicloFinanceiroAtual);
 
   let adicionado = 0;
   let retirado = 0;
@@ -4826,7 +4822,7 @@ function obterResumoCaixinhasNoDeslocamento(deslocamento) {
 
   for (const item of historicoCaixinhasDashboard) {
     const data = converterDataFinanceira(item.data);
-    if (!data || data < inicio || data >= fim) continue;
+    if (!data || data < ciclo.inicio || data > ciclo.fim) continue;
 
     const descricao = normalizarTextoFinanceiro(item.descricao || "");
     if (/^(?:ajuste(?: manual)? de conciliacao|saldo inicial)\b/.test(descricao)) continue;
@@ -4841,7 +4837,7 @@ function obterResumoCaixinhasNoDeslocamento(deslocamento) {
   }
 
   return {
-    ciclo: { inicio, fim, anoReferencia, mesReferencia },
+    ciclo,
     adicionado: adicionado / 100,
     retirado: retirado / 100,
     rendimento: rendimento / 100,
