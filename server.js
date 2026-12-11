@@ -3774,6 +3774,12 @@ app.post("/api/caixinhas/:id/movimentacoes", exigirAdmin, async (req, res) => {
 // SINCRONIZAR CAIXINHAS COM O PIERRE
 // ==========================================
 
+function dataOriginalMovimentacaoPierre(transacao) {
+  const data = String(transacao.date || transacao.transaction_date ||
+    transacao.transactionDate || transacao.postedAt || "");
+  return /^\d{4}-\d{2}-\d{2}$/.test(data) ? data + "T12:00:00-03:00" : data;
+}
+
 app.post("/api/caixinhas/sincronizar", exigirAdmin, async (req, res) => {
   try {
     console.log("🔄 Iniciando sincronização das caixinhas...");
@@ -3862,9 +3868,13 @@ const dataFimFormatada = dataFim
       format: "raw",
     });
 
-    const transacoes = Array.isArray(respostaPierre?.data)
-      ? respostaPierre.data
-      : [];
+    if (!Array.isArray(respostaPierre?.data)) {
+      throw new Error("Formato inesperado na resposta do Pierre.");
+    }
+    const transacoes = [...respostaPierre.data].sort((a, b) =>
+      (Date.parse(dataOriginalMovimentacaoPierre(a)) || 0) -
+      (Date.parse(dataOriginalMovimentacaoPierre(b)) || 0)
+    );
 
     // Não importar transações anteriores ao saldo-base, mesmo se a API ignorar o filtro.
     const dataCorte = "2026-11-10";
@@ -3878,11 +3888,13 @@ const dataFimFormatada = dataFim
     const historicasAntesDaBase = [];
 
     for (const transacao of transacoes) {
-      const dataTransacao = String(transacao.date || transacao.transaction_date || transacao.transactionDate || transacao.postedAt || "").slice(0, 10);
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(dataTransacao)) {
+      const dataOriginal = dataOriginalMovimentacaoPierre(transacao);
+      const dataTransacao = dataOriginal.slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dataTransacao) || !Number.isFinite(Date.parse(dataOriginal))) {
         ignoradas.push({ transacao_id: transacao.id || null, motivo: "Transação sem data verificável." });
         continue;
       }
+      if (dataTransacao >= dataFimFormatada) continue;
       if (dataTransacao < dataCorte) {
         const descricaoHistorica = String(transacao.description || transacao.descricao || "");
         const nomeHistorico = normalizarTexto(descricaoHistorica);
@@ -4034,20 +4046,14 @@ const dataFimFormatada = dataFim
       // ENCONTRAR CAIXINHA
       // ==========================================
 
-      const caixinhaEncontrada = caixinhas.find((caixinha) => {
-        const nomeCaixinha = normalizarTexto(caixinha.nome);
-
-        if (!nomeCaixinha) {
-          return false;
-        }
-
-        return (
-          descricaoNormalizada.includes(nomeCaixinha)
-        );
-      });
+      const nomeNaDescricao = descricaoNormalizada
+        .replace(/^(?:reserva por gastos|dinheiro reservado|valor reservado|reserva|guardar dinheiro|dinheiro retirado|valor retirado|retirada|resgate)(?:\s+|$)/, "")
+        .trim();
+      const candidatas = caixinhas.filter((c) => nomeNaDescricao && normalizarTexto(c.nome) === nomeNaDescricao);
+      const caixinhaEncontrada = candidatas.length === 1 ? candidatas[0] : null;
 
       if (!caixinhaEncontrada) {
-        ignoradas.push({
+        pendencias.push({
           transacao_id: transacaoId,
 
           descricao,
@@ -4108,7 +4114,7 @@ const dataFimFormatada = dataFim
         novoSaldo = saldoAtual - valor;
       }
 
-      if (novoSaldo < 0) {
+      if (Math.round(novoSaldo * 100) < 0) {
         pendencias.push({
           transacao_id: transacaoId,
           caixinha: caixinhaEncontrada.nome,
@@ -4157,6 +4163,7 @@ const dataFimFormatada = dataFim
             descricao: `Pierre: ${descricao}`,
 
             transacao_pierre_id: String(transacaoId),
+            created_at: dataOriginal,
           },
         ])
         .select()
@@ -4178,17 +4185,12 @@ const dataFimFormatada = dataFim
         throw erroInsercao;
       }
 
-      const { data: caixinhaAtualizada, error: erroAtualizacao } =
-        await supabaseAdmin
-          .from("caixinhas")
-          .update({
-            saldo: novoSaldo,
-
-            updated_at: new Date().toISOString(),
-          })
-          .eq("id", caixinhaEncontrada.id)
-          .select()
-          .single();
+      // O trigger atualiza o saldo na mesma transação que insere a movimentação.
+      const { data: caixinhaAtualizada, error: erroAtualizacao } = await supabaseAdmin
+        .from("caixinhas")
+        .select("saldo")
+        .eq("id", caixinhaEncontrada.id)
+        .single();
 
       if (erroAtualizacao) {
         throw erroAtualizacao;
@@ -5639,7 +5641,7 @@ app.get("/api/caixinhas/:id/dashboard", exigirAdmin, async (req, res) => {
       error: erroRendimentos,
     } = await supabaseAdmin
       .from("rendimentos_caixinhas")
-      .select("id, caixinha_id, valor, descricao, created_at")
+      .select("id, caixinha_id, valor, descricao, data, created_at, transacao_pierre_id")
       .eq("caixinha_id", id)
       .order("created_at", {
         ascending: false,
@@ -5712,9 +5714,9 @@ app.get("/api/caixinhas/:id/dashboard", exigirAdmin, async (req, res) => {
         tipo: "RENDIMENTO",
         valor: Number(item.valor || 0),
         descricao: item.descricao || "Rendimento",
-        transacao_pierre_id: null,
-        data: item.created_at,
-        origem: "MANUAL",
+        transacao_pierre_id: item.transacao_pierre_id || null,
+        data: item.data || item.created_at,
+        origem: item.transacao_pierre_id ? "AUTOMATICO" : "MANUAL",
       }),
     );
 

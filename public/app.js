@@ -4813,86 +4813,40 @@ async function carregarHistoricosCaixinhasDashboard() {
 }
 
 
-function obterResumoCaixinhasNoDeslocamento(
-  deslocamento,
-) {
-  return executarNoMesDashboard(
-    deslocamento,
-    () => {
-      const ciclo =
-        obterCicloFinanceiroAtual();
+function obterResumoCaixinhasNoDeslocamento(deslocamento) {
+  const hoje = new Date();
+  const inicio = new Date(hoje.getFullYear(), hoje.getMonth() + deslocamento, 1);
+  const anoReferencia = inicio.getFullYear();
+  const mesReferencia = inicio.getMonth();
+  const fim = new Date(anoReferencia, mesReferencia + 1, 1);
 
-      let adicionado = 0;
-      let retirado = 0;
-      let rendimento = 0;
+  let adicionado = 0;
+  let retirado = 0;
+  let rendimento = 0;
 
-      historicoCaixinhasDashboard
-        .forEach((item) => {
-          const data =
-            converterDataFinanceira(
-              item.data,
-            );
+  for (const item of historicoCaixinhasDashboard) {
+    const data = converterDataFinanceira(item.data);
+    if (!data || data < inicio || data >= fim) continue;
 
-          if (
-            !data ||
-            data < ciclo.inicio ||
-            data > ciclo.fim
-          ) {
-            return;
-          }
+    const descricao = normalizarTextoFinanceiro(item.descricao || "");
+    if (/^(?:ajuste(?: manual)? de conciliacao|saldo inicial)\b/.test(descricao)) continue;
 
-          const tipo =
-            String(
-              item.tipo || "",
-            ).toUpperCase();
+    const tipo = String(item.tipo || "").toUpperCase();
+    const valorEmCentavos = Math.round(Math.abs(Number(item.valor)) * 100);
+    if (!Number.isSafeInteger(valorEmCentavos)) continue;
 
-          const descricao =
-            normalizarTextoFinanceiro(
-              item.descricao || "",
-            );
+    if (tipo === "ENTRADA") adicionado += valorEmCentavos;
+    if (tipo === "SAIDA" || tipo === "RETIRADA") retirado += valorEmCentavos;
+    if (tipo === "RENDIMENTO") rendimento += valorEmCentavos;
+  }
 
-          const valor =
-            Math.abs(
-              Number(
-                item.valor || 0,
-              ),
-            );
-
-          if (
-            tipo === "ENTRADA" &&
-            !descricao.includes(
-              "saldo inicial",
-            )
-          ) {
-            adicionado += valor;
-          }
-
-          if (
-            tipo === "SAIDA"
-          ) {
-            retirado += valor;
-          }
-
-          if (
-            tipo === "RENDIMENTO"
-          ) {
-            rendimento += valor;
-          }
-        });
-
-      return {
-        ciclo,
-        adicionado,
-        retirado,
-        rendimento,
-
-        variacao:
-          adicionado -
-          retirado +
-          rendimento,
-      };
-    },
-  );
+  return {
+    ciclo: { inicio, fim, anoReferencia, mesReferencia },
+    adicionado: adicionado / 100,
+    retirado: retirado / 100,
+    rendimento: rendimento / 100,
+    variacao: (adicionado - retirado + rendimento) / 100,
+  };
 }
 
 
