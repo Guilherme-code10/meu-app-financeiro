@@ -8855,6 +8855,8 @@ function navegar(secao) {
 
     parcelas: "Parcelamentos",
 
+    reembolsos: "A receber",
+
     fixas: "Contas fixas",
 
     planejamento: "Planejamento futuro",

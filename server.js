@@ -8,6 +8,7 @@ const zlib = require("zlib");
 const { AsyncLocalStorage } = require("async_hooks");
 const { reconstruirParcelas, lerParcela, adicionarMeses } = require("./lib/parcelamentos");
 const { criarRouterV3 } = require("./routes/v3");
+const { criarRouterReembolsos } = require("./routes/reembolsos");
 
 const { createClient } = require("@supabase/supabase-js");
 
@@ -285,6 +286,7 @@ async function exigirAdmin(req, res, next) {
 // ==========================================
 
 app.use("/api/v3", exigirAdmin, criarRouterV3({ supabaseAdmin }));
+app.use("/api/reembolsos", exigirAdmin, criarRouterReembolsos({ supabaseAdmin }));
 
 // ==========================================
 // CLASSIFICAÇÕES FINANCEIRAS SINCRONIZADAS

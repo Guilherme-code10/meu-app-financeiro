@@ -12,7 +12,7 @@
     <link rel="stylesheet" href="/style.css?v=20261126-cache-fix" />
     <link rel="stylesheet" href="/v3.css?v=20261126-cache-fix" />
     <link rel="stylesheet" href="/v4.css?v=20261207-layout-2" />
-  </head>
+  <style>.ra-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:12px;margin:14px 0}.ra-grid label,#raForm>label{display:flex;flex-direction:column;gap:6px}.ra-check{display:flex!important;flex-direction:row!important;align-items:center;margin:12px 0}#raForm select,#raForm input:not([type=checkbox]){width:100%;min-width:0}#raLista table{width:100%;border-collapse:collapse}#raLista th,#raLista td{padding:10px;text-align:left;border-bottom:1px solid rgba(128,128,128,.18)}#raStatus{min-height:1em}</style></head>
 
   <body>
     <!-- ===================================================== -->
@@ -127,6 +127,10 @@
   📊
   <span> Parcelas </span>
 </button>
+
+          <button class="nav-item" data-section="reembolsos">
+            ↩ <span>A receber</span>
+          </button>
 
           <button class="nav-item" data-section="fixas">
             🗓️
@@ -1071,6 +1075,47 @@
 <!-- CONTAS FIXAS -->
 <!-- ================================================= -->
 
+        <section id="reembolsos" class="section">
+          <div class="section-title">
+            <div><h2>A receber</h2><p>Valores que outras pessoas vão devolver. As faturas ficam intactas.</p></div>
+            <label>Mês de vencimento <input id="raMes" type="month"></label>
+          </div>
+          <div class="filters"><label>Pessoa <select id="raPessoaFiltro"><option value="">Todas</option></select></label>
+          <button class="primary" id="raAtualizar" type="button">Atualizar</button></div>
+          <div class="cards" id="raResumo"></div>
+          <div class="panel" style="margin-top:16px">
+            <h3 id="raFormTitulo">Registrar valor a receber</h3>
+            <p>Use uma compra sincronizada quando disponível; se ainda não apareceu, registre-a e vincule depois ao mesmo lançamento.</p>
+            <form id="raForm">
+              <div class="ra-grid">
+                <label>Tipo <select id="raTipo"><option value="compra">Compra / parte de outra pessoa</option><option value="pagamento">Reembolso recebido</option></select></label>
+                <label>Pessoa <input id="raPessoa" required maxlength="100" placeholder="Ex.: Mãe"></label>
+                <label>Data <input id="raData" type="date" required></label>
+                <label>Mês da fatura ou competência <input id="raCompetencia" type="month" required></label>
+                <label>Descrição <input id="raDescricao" required maxlength="160" placeholder="Ex.: supermercado"></label>
+                <label>Cartão ou conta <input id="raCartao" maxlength="100" placeholder="Ex.: Nubank"></label>
+                <label>Parte a receber/valor recebido (R$) <input id="raValor" type="number" min="0.01" step="0.01" required></label>
+                <label>Valor total da compra/parcela (opcional) <input id="raBruto" type="number" min="0.01" step="0.01"></label>
+                <label>Parcela atual <input id="raParcela" type="number" min="1" max="60" value="1"></label>
+                <label>Total de parcelas <input id="raParcelas" type="number" min="1" max="60" value="1"></label>
+              </div>
+              <label class="ra-check"><input id="raFuturas" type="checkbox"> Gerar também as parcelas restantes, com o mesmo valor mensal</label>
+              <label>Buscar transação <input id="raFonteBusca" type="search" placeholder="Nome, cartão, data ou valor"></label>
+              <label>Vincular a uma transação já sincronizada (opcional)
+                <select id="raFonte"><option value="">Sem vínculo / a conferir</option></select>
+              </label>
+              <p><small>Ao vincular, confirme o mês da fatura e o valor da parte da pessoa. Um mesmo lançamento bancário só pode ser vinculado uma vez.</small></p>
+              <button id="raSalvar" class="primary" type="submit">Registrar</button>
+              <button id="raCancelar" type="button" class="link-btn" hidden>Cancelar edição</button>
+              <p id="raStatus" role="status" aria-live="polite"></p>
+            </form>
+          </div>
+          <div class="panel" style="margin-top:16px">
+            <h3>Lançamentos da competência</h3>
+            <div class="table-wrap" id="raLista"></div>
+          </div>
+        </section>
+
         <section id="fixas" class="section">
           <div class="section-title">
             <div>
@@ -1844,5 +1889,6 @@
     <script src="/v4-cartoes.js?v=20261207-fatura-ciclo-1"></script>
     <script src="/v4-dia.js?v=20261126-cache-fix"></script>
     <script src="/v4-planejamento.js?v=20261127-plan-1"></script>
+    <script src="/v4-reembolsos.js?v=20261230-1"></script>
   </body>
 </html>

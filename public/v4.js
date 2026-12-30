@@ -16,6 +16,7 @@
     contas: svg('<path d="M3 9.5 12 4l9 5.5"/><path d="M5 10v8M9.5 10v8M14.5 10v8M19 10v8"/><path d="M3 20h18"/>'),
     cartoes: svg('<rect x="3" y="5.5" width="18" height="13" rx="2.5"/><path d="M3 10h18M7 15h3"/>'),
     transacoes: svg('<path d="M7 4 3 8l4 4"/><path d="M3 8h13"/><path d="m17 20 4-4-4-4"/><path d="M21 16H8"/>'),
+    reembolsos: svg('<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 12h10m-3-3 3 3-3 3"/>'),
     parcelas: svg('<path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 13 9 5 9-5"/>'),
     investimentos: svg('<path d="m3 17 6-6 4 4 8-8"/><path d="M15 7h6v6"/>'),
     moedas: svg('<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3Z"/>'),
@@ -29,7 +30,7 @@
 
   const GRUPOS = [
     ["Visão geral", ["dashboard", "dia"]],
-    ["Dinheiro", ["contas", "cartoes", "transacoes", "parcelas", "investimentos", "moedas"]],
+    ["Dinheiro", ["contas", "cartoes", "transacoes", "parcelas", "reembolsos", "investimentos", "moedas"]],
     ["Planejamento", ["fixas", "planejamento", "caixinhas"]],
     ["Empresa", ["plano"]],
   ];
